@@ -4,15 +4,12 @@ using UnityEngine;
 /// A tackle, animated in code over whatever the Animator is playing (like the WR's procedural run arm swing).
 /// ManCoverageCB adds it to the CB and calls Pose() from its LateUpdate once he makes the hit.
 ///
-/// The tackle runs through three poses, blended smoothly into one another:
-///  1. Strike (the hit, while he closes the last gap): hips sink, knees bend, chest bends forward to meet the
-///     receiver, head up and across (to the side the runner is heading), hands shoot under the receiver's arms
-///     with the elbows tight.
-///  2. Drive (once he's wrapped him up and they start to go down): near leg (same side as his head) stepped
-///     up under him, far leg driving out behind, chest still bent into the receiver, arms locked around his back
-///     with the elbows squeezed in.
-///  3. On the ground (once they've settled): chest relaxes onto him, both knees bent with the feet behind, arms
-///     still wrapped.
+/// A chase-down tackle (ManCoverageCB lays his whole body out in a dive; this poses the limbs on top):
+///  1. Dive: chest bent a little further into the receiver, head up and across the front of him (to the side he's
+///     running towards), arms reaching for the near side of his hips, then wrapping around them with the hands
+///     locked on the far side and the elbows squeezed in; legs trailing out behind (push-off leg nearly straight,
+///     the other knee bent).
+///  2. On the ground (once they've stopped sliding): both knees bent with the feet behind, arms still wrapped.
 ///
 /// Legs and arms are two-bone IK (hip-knee-ankle, shoulder-elbow-wrist) aimed at targets in the CB's own frame
 /// (so they go down with him); the spine, neck and head are turned on top of the animated pose. Everything is
@@ -28,19 +25,19 @@ public class TackleAnimation : MonoBehaviour
 
     [Header("Chest and head")]
     [Tooltip("How far (degrees) he bends forward at the waist and chest into the receiver. Held from the hit to the ground: his chest is locked against the receiver when he wraps him up, so changing the bend afterwards would pull it away (or push it into him).")]
-    public float strikeBendDegrees = 40f;
+    public float strikeBendDegrees = 15f;
     [Tooltip("How far (degrees) his head turns across the receiver's body (to the side he's running towards).")]
     public float headAcrossDegrees = 30f;
     [Tooltip("How far (degrees) he keeps his head up against the forward bend (eyes up, not down).")]
-    public float headUpDegrees = 25f;
+    public float headUpDegrees = 40f;
 
     [Header("Legs (fractions of his height)")]
     [Tooltip("How far his hips sink at the hit (knees bend to match). Held to the ground, like the bend, so his chest stays on the receiver.")]
-    public float strikeHipDrop = 0.12f;
-    [Tooltip("How far back the far (driving) foot pushes out behind him.")]
-    public float driveBackFoot = 0.5f;
-    [Tooltip("How far forward the near foot steps up under the receiver.")]
-    public float driveFrontFoot = 0.2f;
+    public float strikeHipDrop = 0f;
+    [Tooltip("How far behind him (along his laid-out body) the push-off leg trails, straight, in the dive.")]
+    public float diveTrailFoot = 0.4f;
+    [Tooltip("How far behind him the other leg trails, knee bent, in the dive.")]
+    public float diveTuckFoot = 0.25f;
     [Tooltip("Half the width between his feet.")]
     public float stanceHalfWidth = 0.11f;
 
@@ -113,7 +110,6 @@ public class TackleAnimation : MonoBehaviour
             grounded = true;
             groundTime = Time.time;
         }
-        float toDrive = Mathf.SmoothStep(0f, 1f, (t - 0.6f * wrapSeconds) / Mathf.Max(0.05f, 0.8f * wrapSeconds));
         float toGround = grounded ? Mathf.SmoothStep(0f, 1f, (Time.time - groundTime) / Mathf.Max(0.05f, groundBlendSeconds)) : 0f;
 
         Vector3 right = transform.right, up = transform.up, forward = transform.forward;
@@ -138,15 +134,14 @@ public class TackleAnimation : MonoBehaviour
                                 * Quaternion.AngleAxis(-headUpDegrees * weight, right) * headBone.rotation;
         }
 
-        // 4. Legs: near leg (head side) forward, far leg driving back; on the ground both knees bent, feet behind.
+        // 4. Legs: in the dive, trailing out behind his laid-out body - the push-off leg (far from his head side)
+        //    nearly straight, the other knee bent; once down, both knees bent with the feet behind.
         bool rightIsNear = headSide > 0;
-        Vector3 nearStrike = new Vector3(stanceHalfWidth, 0f, 0.12f);
-        Vector3 farStrike = new Vector3(stanceHalfWidth, 0f, -0.18f);
-        Vector3 nearDrive = new Vector3(stanceHalfWidth, 0.06f, driveFrontFoot);
-        Vector3 farDrive = new Vector3(stanceHalfWidth, 0.04f, -driveBackFoot);
+        Vector3 nearDive = new Vector3(stanceHalfWidth, 0.3f, -diveTuckFoot);
+        Vector3 farDive = new Vector3(stanceHalfWidth, 0.2f, -diveTrailFoot);
         Vector3 ground = new Vector3(stanceHalfWidth, 0.14f, -0.38f);
-        Vector3 near = Vector3.Lerp(Vector3.Lerp(nearStrike, nearDrive, toDrive), ground, toGround);
-        Vector3 far = Vector3.Lerp(Vector3.Lerp(farStrike, farDrive, toDrive), ground, toGround);
+        Vector3 near = Vector3.Lerp(nearDive, ground, toGround);
+        Vector3 far = Vector3.Lerp(farDive, ground, toGround);
         Vector3 rightFootLocal = rightIsNear ? near : far;
         Vector3 leftFootLocal = rightIsNear ? far : near;
         leftFootLocal.x = -leftFootLocal.x;

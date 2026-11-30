@@ -76,23 +76,27 @@ public class ManCoverageCB : MonoBehaviour
     [Tooltip("How much his run animation slows while he's in the air (0 = holds the pose, 1 = normal).")]
     [Range(0f, 1f)] public float airAnimationSpeed = 0.25f;
 
-    [Header("Tackling")]
-    [Tooltip("After the catch he chases the receiver; within this (meters, real size) he tackles him.")]
-    public float tackleReachMeters = 1f;
-    [Tooltip("How hard the hit is: the change of speed (meters per second, real size) given to the receiver, on top of the CB's own speed into him.")]
-    public float tackleHitMetersPerSecond = 3f;
-    [Tooltip("How far above the receiver's center of gravity the hit lands, as a fraction of his height (higher = he tips over more).")]
-    [Range(0f, 0.5f)] public float tackleHitHeight = 0.2f;
-    [Tooltip("Extra downward share of the hit (driving him into the turf).")]
-    [Range(0f, 2f)] public float tackleDownward = 0.6f;
-    [Tooltip("Spin (radians per second) added to tip him over towards the ground.")]
-    public float tackleSpin = 3.5f;
-    [Tooltip("Seconds he takes to close the last gap and wrap his arms around the receiver after the hit.")]
-    public float wrapSeconds = 0.12f;
+    [Header("Run arm swing")]
+    [Tooltip("Shifts his arm swing against the run animation (0..1). Change it if an arm swings with the same-side leg.")]
+    [Range(0f, 1f)] public float runArmPhaseOffset = 0f;
+    [Tooltip("Arm swings (forward and back) per loop of the run animation.")]
+    public float runArmCyclesPerLoop = 1f;
+
+    [Header("Tackling (chase-down: dive, wrap the hips, take him down)")]
+    [Tooltip("After the catch he chases the receiver; within this (meters, real size) he leaves his feet and dives at him.")]
+    public float diveRangeMeters = 1.8f;
+    [Tooltip("Seconds from leaving his feet to wrapping the receiver up.")]
+    public float wrapSeconds = 0.25f;
+    [Tooltip("How far (degrees) his body lays out forward in the dive (0 = upright, 90 = flat).")]
+    [Range(0f, 85f)] public float diveLayoutDegrees = 60f;
+    [Tooltip("Where he wraps the receiver: height above the ground as a fraction of the receiver's height (0.5 = hips / waist, 0.3 = thighs).")]
+    [Range(0.2f, 0.75f)] public float wrapHeightFraction = 0.5f;
     [Tooltip("Extra space (meters, real size) left between his chest and the receiver's body when he wraps him up (0 = chest on the receiver).")]
     public float wrapChestGapMeters = 0f;
-    [Tooltip("Extra drive (meters per second, real size) the two of them get from his legs as he wraps up, in the direction of the hit.")]
-    public float wrapDriveMetersPerSecond = 1.5f;
+    [Tooltip("Share of their speed the pair keeps once he's wrapped up (his weight hanging on the receiver's legs slows them).")]
+    [Range(0f, 1f)] public float wrapKeepSpeed = 0.8f;
+    [Tooltip("How quickly (radians per second) the receiver is tipped over in the direction he was running, legs taken out from under him.")]
+    public float tripSpin = 2.5f;
 
     QB qb;
     Rigidbody body;
@@ -498,16 +502,16 @@ public class ManCoverageCB : MonoBehaviour
 
     /// <summary>
     /// After the catch: take a pursuit angle (to where he'll be when the CB gets there, up to a second ahead) and
-    /// tackle him once he's within reach.
+    /// dive at him once he's within Dive Range.
     /// </summary>
     Vector3 PursueAndTackle(float topSpeed)
     {
         Rigidbody receiverBody = coveredReceiver.GetComponent<Rigidbody>();
         Vector3 receiverVelocity = receiverBody != null ? Vector3.ProjectOnPlane(receiverBody.velocity, Vector3.up) : Vector3.zero;
         Vector3 toReceiver = Vector3.ProjectOnPlane(coveredReceiver.transform.position - transform.position, Vector3.up);
-        if (toReceiver.magnitude <= tackleReachMeters * UnitsPerMeter() + 0.1f * coveredReceiver.GetPlayerHeightUnits())
+        if (toReceiver.magnitude <= diveRangeMeters * UnitsPerMeter() && receiverBody != null)
         {
-            Tackle(receiverBody, toReceiver);
+            StartDive(receiverBody);
             return Vector3.ProjectOnPlane(body.velocity, Vector3.up);
         }
         float lead = Mathf.Min(1f, toReceiver.magnitude / Mathf.Max(1f, topSpeed));
@@ -516,59 +520,67 @@ public class ManCoverageCB : MonoBehaviour
         return toAim.sqrMagnitude > 1e-4f ? toAim.normalized * topSpeed : Vector3.zero;
     }
 
+    // Dive state
+    Vector3 diveApproach;          // horizontal, from him to the receiver
+    Vector3 receiverRunDirection;  // horizontal: which way the receiver goes down
+    Quaternion diveStartRotation, diveRotation;
+
+    /// <summary>The spot on the receiver he wraps: his hips / waist, on the side facing the CB, along his own body.</summary>
+    Vector3 WrapSpot(Vector3 receiverPosition, Quaternion receiverRotation)
+    {
+        Vector3 receiverUp = receiverRotation * Vector3.up;
+        Vector3 into = Vector3.ProjectOnPlane(diveApproach, receiverUp);
+        into = into.sqrMagnitude > 1e-6f ? into.normalized : diveApproach;
+        return receiverPosition + receiverUp * wrapHeight - into * contactDistance;
+    }
+
     /// <summary>
-    /// The hit: aimed through his center of gravity, landing a little above it (tackleHitHeight of his height) and
-    /// angled down, so it both drives him back and tips his body over towards the turf; plus a spin about the axis
-    /// that rolls his top in the direction of the hit.
+    /// Chase-down tackle, part 1: he leaves his feet and lays out at the receiver's hips, timed to arrive in Wrap
+    /// Seconds at where the receiver will be by then; arms reaching, then wrapping (TackleAnimation).
     /// </summary>
-    void Tackle(Rigidbody receiverBody, Vector3 toReceiver)
+    void StartDive(Rigidbody receiverBody)
     {
         tackled = true;
         tackleTime = Time.time;
-        float unitsPerMeter = UnitsPerMeter();
-        Vector3 direction = toReceiver.sqrMagnitude > 1e-4f ? toReceiver.normalized : transform.forward;
-        Vector3 myVelocity = Vector3.ProjectOnPlane(body.velocity, Vector3.up);
-        Vector3 receiverVelocity = receiverBody != null ? Vector3.ProjectOnPlane(receiverBody.velocity, Vector3.up) : Vector3.zero;
-        float closing = Mathf.Max(0f, Vector3.Dot(myVelocity - receiverVelocity, direction));
-        float hit = closing + tackleHitMetersPerSecond * unitsPerMeter;
-        Vector3 deltaVelocity = (direction + Vector3.down * tackleDownward).normalized * hit;
-        Vector3 centerOfGravity = receiverBody != null ? receiverBody.worldCenterOfMass : coveredReceiver.transform.position;
-        Vector3 hitPoint = centerOfGravity + Vector3.up * (tackleHitHeight * coveredReceiver.GetPlayerHeightUnits());
-        Vector3 spin = Vector3.Cross(Vector3.up, direction) * tackleSpin;
-
-        // Where his arms lock: around the receiver's back at the hit height, hands meeting behind him.
         tackledReceiverBody = receiverBody;
-        tackleDirection = direction;
+        float unitsPerMeter = UnitsPerMeter();
         float height = coveredReceiver.GetPlayerHeightUnits();
-        wrapHeight = 0.5f * tackleHitHeight * height;
-        Vector3 wrapCenter = centerOfGravity + Vector3.up * wrapHeight + direction * (0.15f * unitsPerMeter);
-        Vector3 across = Vector3.Cross(Vector3.up, direction).normalized;
-        wrapLeftLocal = coveredReceiver.transform.InverseTransformPoint(wrapCenter - across * (0.09f * unitsPerMeter));
-        wrapRightLocal = coveredReceiver.transform.InverseTransformPoint(wrapCenter + across * (0.09f * unitsPerMeter));
-
-        // Chest to chest: how far the receiver's body reaches towards him on the side he's hitting (wider across
-        // the shoulders than front to back), plus the depth of his own chest in front of his sternum.
         Transform receiverTransform = coveredReceiver.transform;
-        float across01 = Mathf.Abs(Vector3.Dot(direction, receiverTransform.right));
-        float along01 = Mathf.Abs(Vector3.Dot(direction, receiverTransform.forward));
-        float receiverHalf = Mathf.Sqrt(Mathf.Pow(0.11f * height * across01, 2f) + Mathf.Pow(0.07f * height * along01, 2f));
-        contactDistance = receiverHalf + 0.065f * height + wrapChestGapMeters * unitsPerMeter;
+        Vector3 receiverVelocity = Vector3.ProjectOnPlane(receiverBody.velocity, Vector3.up);
+        Vector3 predicted = receiverTransform.position + receiverVelocity * wrapSeconds;
+        Vector3 approach = Vector3.ProjectOnPlane(predicted - transform.position, Vector3.up);
+        diveApproach = approach.sqrMagnitude > 1e-4f ? approach.normalized : transform.forward;
+        tackleDirection = diveApproach;
+        receiverRunDirection = receiverVelocity.magnitude > 1f * unitsPerMeter ? receiverVelocity.normalized : diveApproach;
 
-        // Hands first shoot under his arms at the sides of his ribs, then lock behind his back.
-        Vector3 ribs = centerOfGravity + Vector3.up * wrapHeight - direction * (0.03f * unitsPerMeter);
-        float sideReach = receiverHalf + 0.05f * unitsPerMeter;
-        Vector3 strikeLeft = receiverTransform.InverseTransformPoint(ribs - across * sideReach);
-        Vector3 strikeRight = receiverTransform.InverseTransformPoint(ribs + across * sideReach);
-        // Head across: to the side the receiver is heading (in front of him), near leg on that side.
+        // Chest to his hips: how far his body reaches towards the CB on that side (wider across than front to
+        // back), plus the depth of the CB's own chest.
+        float across01 = Mathf.Abs(Vector3.Dot(diveApproach, receiverTransform.right));
+        float along01 = Mathf.Abs(Vector3.Dot(diveApproach, receiverTransform.forward));
+        float receiverHalf = Mathf.Sqrt(Mathf.Pow(0.1f * height * across01, 2f) + Mathf.Pow(0.08f * height * along01, 2f));
+        contactDistance = receiverHalf + 0.065f * height + wrapChestGapMeters * unitsPerMeter;
+        wrapHeight = wrapHeightFraction * height;
+
+        // Hands: first reaching for the near side of his hips, then locked around the far side.
+        Vector3 across = Vector3.Cross(Vector3.up, diveApproach).normalized;
+        Vector3 hips = receiverTransform.position + Vector3.up * wrapHeight;
+        Vector3 strikeLeft = receiverTransform.InverseTransformPoint(hips - across * (receiverHalf + 0.04f * unitsPerMeter) - diveApproach * (0.05f * unitsPerMeter));
+        Vector3 strikeRight = receiverTransform.InverseTransformPoint(hips + across * (receiverHalf + 0.04f * unitsPerMeter) - diveApproach * (0.05f * unitsPerMeter));
+        Vector3 farSide = hips + diveApproach * (0.8f * receiverHalf);
+        wrapLeftLocal = receiverTransform.InverseTransformPoint(farSide - across * (0.08f * unitsPerMeter));
+        wrapRightLocal = receiverTransform.InverseTransformPoint(farSide + across * (0.08f * unitsPerMeter));
+
+        // Head across the front of him: on the side he's running towards.
         float runningAcross = Vector3.Dot(receiverVelocity, across);
         int headSide = Mathf.Abs(runningAcross) > 0.05f * unitsPerMeter ? (runningAcross > 0f ? 1 : -1) : 1;
-        tackleAnimation = GetComponent<TackleAnimation>();
-        if (tackleAnimation == null)
-        {
-            tackleAnimation = gameObject.AddComponent<TackleAnimation>();
-        }
-        tackleAnimation.Begin(receiverTransform, strikeLeft, strikeRight, wrapLeftLocal, wrapRightLocal, wrapSeconds, headSide, height);
-        // The two bodies are about to overlap (chest to chest, arms around him): no collisions between them.
+
+        // Laid out: facing him, body tipped forward.
+        diveStartRotation = body.rotation;
+        Quaternion facing = Quaternion.LookRotation(diveApproach, Vector3.up);
+        diveRotation = Quaternion.AngleAxis(diveLayoutDegrees, facing * Vector3.right) * facing;
+        body.constraints = RigidbodyConstraints.None;
+        body.angularVelocity = Vector3.zero;
+
         foreach (Collider mine in GetComponentsInChildren<Collider>())
         {
             foreach (Collider his in coveredReceiver.GetComponentsInChildren<Collider>())
@@ -579,14 +591,20 @@ public class ManCoverageCB : MonoBehaviour
         planning = false;
         releaseStart = -1f;
 
-        coveredReceiver.BeTackled(deltaVelocity, hitPoint, spin);
+        tackleAnimation = GetComponent<TackleAnimation>();
+        if (tackleAnimation == null)
+        {
+            tackleAnimation = gameObject.AddComponent<TackleAnimation>();
+        }
+        tackleAnimation.Begin(receiverTransform, strikeLeft, strikeRight, wrapLeftLocal, wrapRightLocal, wrapSeconds, headSide, height);
         PlayFlow.ShowBanner("TACKLED");
     }
 
     /// <summary>
-    /// After the hit: for Wrap Seconds he closes the last gap, chest to the receiver at the hit height, matching
-    /// his fall; then he's locked onto him (a fixed joint, real-size gravity) and the two go down together, with
-    /// a last drive from his legs. From there physics takes them both to the turf.
+    /// Part 1, each step: tip forward into the layout and fly so his chest (as posed) arrives at the receiver's
+    /// hips when the wrap time is up, following where the receiver will be. Part 2: wrap him up - from then the two
+    /// are one body; the pair keeps most of their momentum, and the receiver is tipped over in the direction he was
+    /// running with his legs taken out (a trip, not a collision). Physics takes them to the turf, sliding.
     /// </summary>
     void TackleStep()
     {
@@ -594,53 +612,48 @@ public class ManCoverageCB : MonoBehaviour
         {
             return;
         }
-        float unitsPerMeter = UnitsPerMeter();
-        float remaining = wrapSeconds - (Time.time - tackleTime);
-        Vector3 receiverCenter = tackledReceiverBody.worldCenterOfMass;
-        // Put his chest (sternum, as posed by the tackle animation: bent forward, hips sunk) against the side of
-        // the receiver he's hitting.
-        // He's already tipping away from the hit, so the spot is taken along his own body (his up, not the world's)
-        // and the chest meets it square to his body.
+        float elapsed = Time.time - tackleTime;
+        float remaining = wrapSeconds - elapsed;
         Transform receiverTransform = coveredReceiver.transform;
-        Vector3 receiverUp = receiverTransform.up;
-        Vector3 into = Vector3.ProjectOnPlane(tackleDirection, receiverUp);
-        into = into.sqrMagnitude > 1e-6f ? into.normalized : tackleDirection;
-        Vector3 contact = receiverCenter + receiverUp * wrapHeight - into * contactDistance;
-        Vector3 chestOffset;
-        if (tackleAnimation != null && tackleAnimation.HasChestOffset)
-        {
-            chestOffset = tackleAnimation.ChestOffset;
-        }
-        else
-        {
-            float chestHeight = armLength > 0f ? shoulderHeight - 0.3f * armLength : 0.7f * coveredReceiver.GetPlayerHeightUnits();
-            chestOffset = Vector3.up * chestHeight;
-        }
-        Vector3 wantPivot = contact - chestOffset;
-        wantPivot.y = Mathf.Max(wantPivot.y, groundY);
+        Vector3 receiverVelocity = tackledReceiverBody.velocity;
+
+        Quaternion rotationNow = Quaternion.Slerp(diveStartRotation, diveRotation, Mathf.SmoothStep(0f, 1f, elapsed / Mathf.Max(0.02f, wrapSeconds)));
+        body.MoveRotation(rotationNow);
+        body.angularVelocity = Vector3.zero;
+
+        // Where his sternum sits relative to his pivot, in his own frame (from the posed skeleton), at the layout.
+        Vector3 chestLocal = tackleAnimation != null && tackleAnimation.HasChestOffset
+            ? Quaternion.Inverse(body.rotation) * tackleAnimation.ChestOffset
+            : Vector3.up * (0.7f * coveredReceiver.GetPlayerHeightUnits());
+        Vector3 contactThen = WrapSpot(receiverTransform.position + receiverVelocity * Mathf.Max(0f, remaining), receiverTransform.rotation);
+        Vector3 pivotThen = contactThen - diveRotation * chestLocal;
+        pivotThen.y = Mathf.Max(pivotThen.y, groundY);
+
         if (remaining > Time.fixedDeltaTime * 0.5f)
         {
-            Vector3 velocity = tackledReceiverBody.velocity + (wantPivot - body.position) / remaining;
+            Vector3 velocity = (pivotThen - body.position) / remaining;
             float dragKeep = Mathf.Max(0.05f, 1f - body.drag * Time.fixedDeltaTime);
             float unityGravityThisStep = body.useGravity ? -Physics.gravity.y * Time.fixedDeltaTime : 0f;
             body.velocity = (velocity + Vector3.up * unityGravityThisStep) / dragKeep;
-            body.MoveRotation(Quaternion.RotateTowards(body.rotation, Quaternion.LookRotation(tackleDirection, Vector3.up), 720f * Time.fixedDeltaTime));
             return;
         }
 
-        // Wrap him up: from here they're one body.
+        // Wrapped up: from here they're one body.
         wrapped = true;
-        body.position = wantPivot;
-        body.constraints = RigidbodyConstraints.None;
-        Vector3 drive = (tackleDirection + Vector3.down * 0.3f).normalized * (wrapDriveMetersPerSecond * unitsPerMeter);
-        tackledReceiverBody.velocity += drive;
-        body.velocity = tackledReceiverBody.velocity;
-        body.angularVelocity = tackledReceiverBody.angularVelocity;
+        body.rotation = diveRotation;
+        body.position = WrapSpot(receiverTransform.position, receiverTransform.rotation) - diveRotation * chestLocal;
+        float myMass = body.mass, hisMass = tackledReceiverBody.mass;
+        Vector3 pair = (body.velocity * myMass + receiverVelocity * hisMass) / Mathf.Max(1e-4f, myMass + hisMass);
+        pair = Vector3.ProjectOnPlane(pair, Vector3.up) * wrapKeepSpeed;
+        Vector3 spin = Vector3.Cross(Vector3.up, receiverRunDirection) * tripSpin;
+        coveredReceiver.BeTackled(pair - receiverVelocity, tackledReceiverBody.worldCenterOfMass, spin);
+        body.velocity = pair;
+        body.angularVelocity = spin;
         FixedJoint hold = gameObject.AddComponent<FixedJoint>();
         hold.connectedBody = tackledReceiverBody;
         hold.enableCollision = false;
         TackledBody fall = gameObject.AddComponent<TackledBody>();
-        fall.gravityMultiplier = Mathf.Max(1f, unitsPerMeter);
+        fall.gravityMultiplier = Mathf.Max(1f, UnitsPerMeter());
         if (animator != null)
         {
             animator.SetBool("runningForward", false);
@@ -875,6 +888,7 @@ public class ManCoverageCB : MonoBehaviour
         }
 
         armWeight = Mathf.SmoothDamp(armWeight, wantWeight, ref armWeightVelocity, armSmoothTime);
+        RunArms(1f - armWeight); // his own run arm swing (the run clip alone leaves his arms out wide)
         if (armWeight < 0.001f)
         {
             offsetInitialized = false;
@@ -890,6 +904,41 @@ public class ManCoverageCB : MonoBehaviour
                  leftUpper.position + (-transform.right + Vector3.down * 0.8f + back * 0.3f) * armLength, armWeight);
         SolveArm(rightUpper, rightLower, rightHandBone, ballSpot + side * halfBall + behind,
                  rightUpper.position + (transform.right + Vector3.down * 0.8f + back * 0.3f) * armLength, armWeight);
+    }
+
+    /// <summary>
+    /// A run arm swing like the WR's: elbows bent about 90 degrees, hands swinging from the hip to chest height in
+    /// time with the run animation's loop, opposite to each other; arms hang relaxed when he's standing still.
+    /// </summary>
+    void RunArms(float weight)
+    {
+        if (weight < 0.001f || armLength <= 0f)
+        {
+            return;
+        }
+        float speed = Vector3.ProjectOnPlane(body.velocity, Vector3.up).magnitude;
+        float topSpeed = Mathf.Max(1e-3f, coveredReceiver.GetTargetSpeed() * speedRatio);
+        float running = Mathf.Clamp01(speed / (0.3f * topSpeed));
+        float loop = 0f;
+        if (animator != null && animator.runtimeAnimatorController != null)
+        {
+            loop = animator.GetCurrentAnimatorStateInfo(0).normalizedTime;
+        }
+        float swing = Mathf.Sin((loop * runArmCyclesPerLoop + runArmPhaseOffset) * 2f * Mathf.PI) * running;
+        Vector3 forward = transform.forward, up = transform.up, right = transform.right;
+        for (int side = -1; side <= 1; side += 2)
+        {
+            Transform upper = side < 0 ? leftUpper : rightUpper;
+            Transform lower = side < 0 ? leftLower : rightLower;
+            Transform hand = side < 0 ? leftHandBone : rightHandBone;
+            float s = side < 0 ? swing : -swing;
+            Vector3 shoulder = upper.position;
+            Vector3 handOffset = forward * (0.2f * running + 0.45f * s)
+                                 + up * (-0.75f + 0.15f * running + 0.25f * Mathf.Max(0f, s))
+                                 + right * (side * 0.15f);
+            Vector3 elbowHint = shoulder + (-forward * (0.3f + 0.7f * running) + right * (side * 0.35f) - up * 0.6f) * armLength;
+            SolveArm(upper, lower, hand, shoulder + handOffset * armLength, elbowHint, weight);
+        }
     }
 
     /// <summary>Tackle: both arms reach around the receiver's back to where his hands lock, and stay locked as they fall.</summary>
