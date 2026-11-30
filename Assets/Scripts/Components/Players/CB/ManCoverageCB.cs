@@ -599,7 +599,13 @@ public class ManCoverageCB : MonoBehaviour
         Vector3 receiverCenter = tackledReceiverBody.worldCenterOfMass;
         // Put his chest (sternum, as posed by the tackle animation: bent forward, hips sunk) against the side of
         // the receiver he's hitting.
-        Vector3 contact = receiverCenter + Vector3.up * wrapHeight - tackleDirection * contactDistance;
+        // He's already tipping away from the hit, so the spot is taken along his own body (his up, not the world's)
+        // and the chest meets it square to his body.
+        Transform receiverTransform = coveredReceiver.transform;
+        Vector3 receiverUp = receiverTransform.up;
+        Vector3 into = Vector3.ProjectOnPlane(tackleDirection, receiverUp);
+        into = into.sqrMagnitude > 1e-6f ? into.normalized : tackleDirection;
+        Vector3 contact = receiverCenter + receiverUp * wrapHeight - into * contactDistance;
         Vector3 chestOffset;
         if (tackleAnimation != null && tackleAnimation.HasChestOffset)
         {

@@ -27,22 +27,16 @@ public class TackleAnimation : MonoBehaviour
     public float groundBlendSeconds = 0.35f;
 
     [Header("Chest and head")]
-    [Tooltip("How far (degrees) he bends forward at the waist and chest at the hit.")]
+    [Tooltip("How far (degrees) he bends forward at the waist and chest into the receiver. Held from the hit to the ground: his chest is locked against the receiver when he wraps him up, so changing the bend afterwards would pull it away (or push it into him).")]
     public float strikeBendDegrees = 40f;
-    [Tooltip("Forward bend (degrees) while driving the receiver to the ground.")]
-    public float driveBendDegrees = 30f;
-    [Tooltip("Forward bend (degrees) once they're on the ground.")]
-    public float groundBendDegrees = 15f;
     [Tooltip("How far (degrees) his head turns across the receiver's body (to the side he's running towards).")]
     public float headAcrossDegrees = 30f;
     [Tooltip("How far (degrees) he keeps his head up against the forward bend (eyes up, not down).")]
     public float headUpDegrees = 25f;
 
     [Header("Legs (fractions of his height)")]
-    [Tooltip("How far his hips sink at the hit (knees bend to match).")]
+    [Tooltip("How far his hips sink at the hit (knees bend to match). Held to the ground, like the bend, so his chest stays on the receiver.")]
     public float strikeHipDrop = 0.12f;
-    [Tooltip("How far his hips stay sunk while he drives.")]
-    public float driveHipDrop = 0.06f;
     [Tooltip("How far back the far (driving) foot pushes out behind him.")]
     public float driveBackFoot = 0.5f;
     [Tooltip("How far forward the near foot steps up under the receiver.")]
@@ -124,12 +118,12 @@ public class TackleAnimation : MonoBehaviour
 
         Vector3 right = transform.right, up = transform.up, forward = transform.forward;
 
-        // 1. Hips sink (the legs bend to keep the feet where they're put below).
-        float hipDrop = Mathf.Lerp(Mathf.Lerp(strikeHipDrop, driveHipDrop, toDrive), 0f, toGround) * height;
-        hips.position -= up * (hipDrop * weight);
+        // 1. Hips sink (the legs bend to keep the feet where they're put below). Only the legs, head and arms
+        //    change after the wrap: the hips and chest hold the pose they had when his chest met the receiver.
+        hips.position -= up * (strikeHipDrop * height * weight);
 
         // 2. Chest bends forward into him, spread over the spine bones.
-        float bend = Mathf.Lerp(Mathf.Lerp(strikeBendDegrees, driveBendDegrees, toDrive), groundBendDegrees, toGround) * weight;
+        float bend = strikeBendDegrees * weight;
         float perBone = bend / Mathf.Max(1, spine.Length);
         foreach (Transform bone in spine)
         {
