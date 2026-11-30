@@ -89,8 +89,8 @@ public class ManCoverageCB : MonoBehaviour
     public float tackleSpin = 3.5f;
     [Tooltip("Seconds he takes to close the last gap and wrap his arms around the receiver after the hit.")]
     public float wrapSeconds = 0.12f;
-    [Tooltip("How close (meters, real size) his chest gets to the receiver when he wraps him up.")]
-    public float wrapChestGapMeters = 0.3f;
+    [Tooltip("Extra space (meters, real size) left between his chest and the receiver's body when he wraps him up (0 = chest on the receiver).")]
+    public float wrapChestGapMeters = 0f;
     [Tooltip("Extra drive (meters per second, real size) the two of them get from his legs as he wraps up, in the direction of the hit.")]
     public float wrapDriveMetersPerSecond = 1.5f;
 
@@ -103,6 +103,8 @@ public class ManCoverageCB : MonoBehaviour
     Vector3 tackleDirection;
     Vector3 wrapLeftLocal, wrapRightLocal;   // where his hands lock, in the receiver's own space (they go down with him)
     float wrapHeight;                        // height on the receiver (above his center of gravity) he wraps
+    float contactDistance;                   // receiver's center to the CB's sternum when chest to chest (units)
+    TackleAnimation tackleAnimation;
     Animator animator;
     Vector3 downfield = Vector3.forward;
     bool started;
@@ -543,6 +545,29 @@ public class ManCoverageCB : MonoBehaviour
         Vector3 across = Vector3.Cross(Vector3.up, direction).normalized;
         wrapLeftLocal = coveredReceiver.transform.InverseTransformPoint(wrapCenter - across * (0.09f * unitsPerMeter));
         wrapRightLocal = coveredReceiver.transform.InverseTransformPoint(wrapCenter + across * (0.09f * unitsPerMeter));
+
+        // Chest to chest: how far the receiver's body reaches towards him on the side he's hitting (wider across
+        // the shoulders than front to back), plus the depth of his own chest in front of his sternum.
+        Transform receiverTransform = coveredReceiver.transform;
+        float across01 = Mathf.Abs(Vector3.Dot(direction, receiverTransform.right));
+        float along01 = Mathf.Abs(Vector3.Dot(direction, receiverTransform.forward));
+        float receiverHalf = Mathf.Sqrt(Mathf.Pow(0.11f * height * across01, 2f) + Mathf.Pow(0.07f * height * along01, 2f));
+        contactDistance = receiverHalf + 0.065f * height + wrapChestGapMeters * unitsPerMeter;
+
+        // Hands first shoot under his arms at the sides of his ribs, then lock behind his back.
+        Vector3 ribs = centerOfGravity + Vector3.up * wrapHeight - direction * (0.03f * unitsPerMeter);
+        float sideReach = receiverHalf + 0.05f * unitsPerMeter;
+        Vector3 strikeLeft = receiverTransform.InverseTransformPoint(ribs - across * sideReach);
+        Vector3 strikeRight = receiverTransform.InverseTransformPoint(ribs + across * sideReach);
+        // Head across: to the side the receiver is heading (in front of him), near leg on that side.
+        float runningAcross = Vector3.Dot(receiverVelocity, across);
+        int headSide = Mathf.Abs(runningAcross) > 0.05f * unitsPerMeter ? (runningAcross > 0f ? 1 : -1) : 1;
+        tackleAnimation = GetComponent<TackleAnimation>();
+        if (tackleAnimation == null)
+        {
+            tackleAnimation = gameObject.AddComponent<TackleAnimation>();
+        }
+        tackleAnimation.Begin(receiverTransform, strikeLeft, strikeRight, wrapLeftLocal, wrapRightLocal, wrapSeconds, headSide, height);
         // The two bodies are about to overlap (chest to chest, arms around him): no collisions between them.
         foreach (Collider mine in GetComponentsInChildren<Collider>())
         {
@@ -572,8 +597,20 @@ public class ManCoverageCB : MonoBehaviour
         float unitsPerMeter = UnitsPerMeter();
         float remaining = wrapSeconds - (Time.time - tackleTime);
         Vector3 receiverCenter = tackledReceiverBody.worldCenterOfMass;
-        float chestHeight = armLength > 0f ? shoulderHeight - 0.3f * armLength : 0.7f * coveredReceiver.GetPlayerHeightUnits();
-        Vector3 wantPivot = receiverCenter + Vector3.up * wrapHeight - tackleDirection * (wrapChestGapMeters * unitsPerMeter) - Vector3.up * chestHeight;
+        // Put his chest (sternum, as posed by the tackle animation: bent forward, hips sunk) against the side of
+        // the receiver he's hitting.
+        Vector3 contact = receiverCenter + Vector3.up * wrapHeight - tackleDirection * contactDistance;
+        Vector3 chestOffset;
+        if (tackleAnimation != null && tackleAnimation.HasChestOffset)
+        {
+            chestOffset = tackleAnimation.ChestOffset;
+        }
+        else
+        {
+            float chestHeight = armLength > 0f ? shoulderHeight - 0.3f * armLength : 0.7f * coveredReceiver.GetPlayerHeightUnits();
+            chestOffset = Vector3.up * chestHeight;
+        }
+        Vector3 wantPivot = contact - chestOffset;
         wantPivot.y = Mathf.Max(wantPivot.y, groundY);
         if (remaining > Time.fixedDeltaTime * 0.5f)
         {
@@ -781,7 +818,14 @@ public class ManCoverageCB : MonoBehaviour
         }
         if (tackled)
         {
-            WrapArms();
+            if (tackleAnimation != null && tackleAnimation.Active)
+            {
+                tackleAnimation.Pose(); // the whole tackle: chest, head, knees, elbows (TackleAnimation.cs)
+            }
+            else
+            {
+                WrapArms();
+            }
             return;
         }
 
@@ -919,7 +963,7 @@ public class ManCoverageCB : MonoBehaviour
     /// Two-bone IK: turns the upper arm and forearm so the wrist reaches the target (as far as the arm allows), with
     /// the elbow bending towards the hint; blended over the animated pose by weight.
     /// </summary>
-    static void SolveArm(Transform upper, Transform lower, Transform hand, Vector3 target, Vector3 hint, float weight)
+    internal static void SolveArm(Transform upper, Transform lower, Transform hand, Vector3 target, Vector3 hint, float weight)
     {
         Quaternion animatedUpper = upper.rotation;
         Quaternion animatedLower = lower.rotation;
