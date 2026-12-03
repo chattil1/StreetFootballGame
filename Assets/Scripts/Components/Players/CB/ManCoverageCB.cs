@@ -654,6 +654,14 @@ public class ManCoverageCB : MonoBehaviour
         hold.enableCollision = false;
         TackledBody fall = gameObject.AddComponent<TackledBody>();
         fall.gravityMultiplier = Mathf.Max(1f, UnitsPerMeter());
+        // They land together, when the receiver is down on the turf (he's the one being taken off his feet).
+        TackledBody receiverFall = coveredReceiver.GetComponent<TackledBody>();
+        if (receiverFall != null)
+        {
+            receiverFall.partner = fall;
+            fall.partner = receiverFall;
+            fall.followsPartner = true;
+        }
         if (animator != null)
         {
             animator.SetBool("runningForward", false);
