@@ -20,7 +20,12 @@ using UnityEngine;
 public class ChaseDownTackle : MonoBehaviour
 {
     [Header("Timing (seconds)")]
+    [Tooltip("Longest the dive takes (from leaving his feet to his chest hitting the runner). It's usually shorter: just the time to cover the gap at Dive Speed, so he never hangs on the runner's back before the hit lands.")]
     public float diveSeconds = 0.22f;
+    [Tooltip("Shortest the dive takes (time to lay out).")]
+    public float minDiveSeconds = 0.08f;
+    [Tooltip("How fast he flies in the dive (meters per second, real size), closing on the runner.")]
+    public float diveSpeedMetersPerSecond = 7f;
     public float hangSeconds = 0.1f;
     public float fallSeconds = 0.4f;
     public float slideSeconds = 0.45f;
@@ -65,6 +70,8 @@ public class ChaseDownTackle : MonoBehaviour
     bool contact;
     int side;                       // which side of the runner's back he comes in from (+1 = runner's right)
     Vector3 diveStartPivot;
+    float diveDuration = 0.22f;     // this dive's length: the time to actually reach him
+    float diveGapMeters;
     Quaternion diveStartRotation;
     Quaternion contactYaw;          // CB yaw at contact
     Vector3 runDirection = Vector3.forward;
@@ -105,6 +112,20 @@ public class ChaseDownTackle : MonoBehaviour
 
         diveStartPivot = cbBody.position;
         diveStartRotation = cbBody.rotation;
+
+        // The dive lasts only as long as it takes his chest to actually reach the runner's back. (It used to be a
+        // fixed 0.22 s: from close range he was on the runner's back with his arms round him well before the hit
+        // "landed", so the runner stood there untouched for most of the dive.) Laid out, his chest is already
+        // ~2/3 of his height in front of his feet, so only the rest of the gap has to be flown.
+        float unitsPerMeter = height / 1.88f;
+        Vector3 gapVector = Vector3.ProjectOnPlane(receiver.transform.position - transform.position, Vector3.up);
+        float chestReach = Mathf.Sin(diveLayoutDegrees * Mathf.Deg2Rad) * 0.7f * height;
+        float flyDistance = Mathf.Max(0f, gapVector.magnitude - 0.155f * height - chestReach);
+        Vector3 runnerVelocityNow = runnerBody != null ? Vector3.ProjectOnPlane(runnerBody.velocity, Vector3.up) : Vector3.zero;
+        float runningAway = gapVector.sqrMagnitude > 1e-4f ? Mathf.Max(0f, Vector3.Dot(runnerVelocityNow, gapVector.normalized)) : 0f;
+        float closing = Mathf.Max(0.3f * diveSpeedMetersPerSecond * unitsPerMeter, diveSpeedMetersPerSecond * unitsPerMeter - runningAway);
+        diveDuration = Mathf.Clamp(flyDistance / closing, minDiveSeconds, diveSeconds);
+        diveGapMeters = gapVector.magnitude / unitsPerMeter;
         cbBody.isKinematic = true;
         cbBody.interpolation = RigidbodyInterpolation.None; // placed exactly every frame (see Update)
         foreach (Collider mine in GetComponentsInChildren<Collider>())
@@ -171,8 +192,8 @@ public class ChaseDownTackle : MonoBehaviour
     void DiveStep()
     {
         float elapsed = Time.time - startTime;
-        float remaining = Mathf.Max(0f, diveSeconds - elapsed);
-        float u = Mathf.Clamp01(elapsed / Mathf.Max(0.02f, diveSeconds));
+        float remaining = Mathf.Max(0f, diveDuration - elapsed);
+        float u = Mathf.Clamp01(elapsed / Mathf.Max(0.02f, diveDuration));
         float ease = 1f - (1f - u) * (1f - u); // fast off his feet, then reaching
 
         // The runner is still running (under the player's control): aim at where he'll be at the contact.
@@ -218,6 +239,10 @@ public class ChaseDownTackle : MonoBehaviour
             activeHang = Mathf.Lerp(standingHangSeconds, hangSeconds, carry);
             activeFall = Mathf.Lerp(standingFallSeconds, fallSeconds, carry);
             activeSharpness = Mathf.Lerp(standingFallSharpness, fallSharpness, carry);
+            float unitsPerMeterLog = height / 1.88f;
+            Debug.Log($"Tackle: dive {diveDuration:F2} s from {diveGapMeters:F2} m away. Receiver speed {runSpeed / unitsPerMeterLog * 2.237f:F1} mph, " +
+                      $"{Vector3.Dot(runnerVelocity, fallDirection) / unitsPerMeterLog * 2.237f:F1} mph of it the way he's hit (carry {carry:F2}) -> " +
+                      $"carried on {activeHang:F3} s (max {hangSeconds:F2}), down in {activeHang + activeFall:F2} s, fall sharpness {activeSharpness:F1}.");
             runnerStartRotation = runnerBody.rotation;
             runnerStartPivot = runnerBody.position;
             runner.BeginScriptedTackle();
@@ -302,7 +327,7 @@ public class ChaseDownTackle : MonoBehaviour
         float fall = contact ? Ease((t - activeHang) / Mathf.Max(0.02f, activeFall)) : 0f;
 
         // --- CB arms: reaching for the shoulders in the dive, then locked around him, sliding to the waist.
-        float diveU = Mathf.Clamp01(sinceStart / Mathf.Max(0.02f, diveSeconds));
+        float diveU = Mathf.Clamp01(sinceStart / Mathf.Max(0.02f, diveDuration));
         float grabFraction = contact ? Mathf.Lerp(firstGrabHeight, waistHeight, hang) : firstGrabHeight;
         float h = grabFraction * height;
         // In the runner's own frame: reaching = at the sides of his back; locked = hands meeting at the front of him.
