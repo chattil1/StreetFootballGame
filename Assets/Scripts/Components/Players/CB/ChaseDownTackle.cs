@@ -21,7 +21,7 @@ public class ChaseDownTackle : MonoBehaviour
 {
     [Header("Timing (seconds)")]
     public float diveSeconds = 0.22f;
-    public float hangSeconds = 0.35f;
+    public float hangSeconds = 0.2f;
     public float fallSeconds = 0.4f;
     public float slideSeconds = 0.45f;
 
@@ -33,9 +33,9 @@ public class ChaseDownTackle : MonoBehaviour
     [Tooltip("How flat he ends up lying across the runner's back (degrees from upright).")]
     public float onTopLeanDegrees = 82f;
     [Tooltip("Where his chest first hits the runner (fraction of the runner's height: 0.58 = lower back / ribs, which keeps his own waist at or below the runner's waist in the dive; 0.72 = shoulders).")]
-    public float firstGrabHeight = 0.58f;
+    public float firstGrabHeight = 0.52f;
     [Tooltip("Where he slides down to and locks his arms (fraction of the runner's height: 0.5 = waist).")]
-    public float waistHeight = 0.47f;
+    public float waistHeight = 0.44f;
     [Tooltip("How high the dive arcs (fraction of his height).")]
     public float diveHop = 0f;
 
@@ -45,8 +45,8 @@ public class ChaseDownTackle : MonoBehaviour
     [Header("Runner")]
     [Tooltip("How fast the runner's legs keep going while he carries the tackler (share of his run animation speed at the end of the hang).")]
     [Range(0f, 1f)] public float runnerLegsKeepGoing = 0.7f;
-    [Tooltip("How far (degrees) the runner bends forward / stumbles while carrying the tackler.")]
-    public float stumbleDegrees = 25f;
+    [Tooltip("How far (degrees) the runner is already tipped over when the tackler lands from the dive (end of the hang): about the tackler's own lean, so they go down together.")]
+    public float stumbleDegrees = 50f;
 
     // Set by Begin
     Rigidbody cbBody, runnerBody;
@@ -206,19 +206,19 @@ public class ChaseDownTackle : MonoBehaviour
         // Runner: slowing to a stop along his line, stumbling, then pitching forward onto the turf.
         float tc = Mathf.Min(t, total);
         float distance = runSpeed * (tc - tc * tc / (2f * total));
+        // One continuous tip from the hit to the turf: his legs are taken out at once, so he goes over fast at
+        // first (already about as far over as the tackler, Stumble Degrees, when the tackler lands) and eases
+        // onto the turf.
         float pitch;
         if (t < hangSeconds)
         {
-            pitch = stumbleDegrees * Ease(t / hangSeconds);
-        }
-        else if (t < hangSeconds + fallSeconds)
-        {
-            float u = (t - hangSeconds) / fallSeconds;
-            pitch = stumbleDegrees + (90f - stumbleDegrees) * u * u; // goes like a falling tree: slow, then fast
+            float u = t / Mathf.Max(0.02f, hangSeconds);
+            pitch = stumbleDegrees * (1f - (1f - u) * (1f - u));
         }
         else
         {
-            pitch = 90f;
+            float u = Mathf.Clamp01((t - hangSeconds) / Mathf.Max(0.02f, fallSeconds));
+            pitch = stumbleDegrees + (90f - stumbleDegrees) * (u * (2f - u));
         }
         // Tipped over towards the fall direction (about the horizontal axis across it), from his own facing.
         Quaternion tip = Quaternion.AngleAxis(pitch, Vector3.Cross(Vector3.up, fallDirection));
@@ -366,8 +366,10 @@ public class ChaseDownTackle : MonoBehaviour
                 runnerAnimator.speed = Mathf.MoveTowards(runnerAnimator.speed, wantSpeed, 3f * Time.deltaTime);
             }
             float runnerWeight = Ease(t / 0.15f);
-            float legWeight = t < hangSeconds ? 0.3f * hangAll : Mathf.Lerp(0.3f, 1f, fall);
-            float legBend = t < hangSeconds ? 0.5f * hangAll : Mathf.Lerp(0.5f, 0.1f, fall);
+            // Knees buckle right away at the hit, then the legs trail out straight behind him on the turf.
+            float buckle = Ease(t / 0.12f);
+            float legWeight = t < hangSeconds ? 0.8f * buckle : Mathf.Lerp(0.8f, 1f, fall);
+            float legBend = t < hangSeconds ? 0.7f * buckle : Mathf.Lerp(0.7f, 0.15f, fall);
             float brace = t < hangSeconds ? 0f : fall;
             runnerPose.ApplyPose(runnerWeight, Mathf.Lerp(0f, 15f, hangAll) * (1f - fall), legWeight, legBend, 1f, brace, height, fallDirection);
         }
