@@ -28,6 +28,7 @@ public class TackledBody : MonoBehaviour
     CapsuleCollider capsule;
     float startTime;
     bool touchedGround;
+    float stalledFor;
 
     void Awake()
     {
@@ -50,9 +51,18 @@ public class TackledBody : MonoBehaviour
         body.AddForce(Physics.gravity * (gravityMultiplier - 1f), ForceMode.Acceleration);
 
         float tilt = Vector3.Angle(transform.up, Vector3.up);
-        bool down = followsPartner && partner != null
-            ? false
-            : tilt >= lyingAngle || (touchedGround && Time.time - startTime > 0.15f && tilt > 45f);
+        // Down = tipped over to lying, or stopped tipping while well over (resting on the tackler / the turf).
+        // (His feet touching the turf doesn't count: he's standing on it when he's hit - that used to lock him
+        // in place half-way over.)
+        if (tilt > 60f && body.angularVelocity.magnitude < 0.5f)
+        {
+            stalledFor += Time.fixedDeltaTime;
+        }
+        else
+        {
+            stalledFor = 0f;
+        }
+        bool down = followsPartner && partner != null ? false : tilt >= lyingAngle || stalledFor > 0.25f;
         if (!Landed && (down || Time.time - startTime > 3f))
         {
             Land();
@@ -61,7 +71,10 @@ public class TackledBody : MonoBehaviour
                 partner.Land();
             }
         }
-        KeepAboveGround();
+        if (Landed || tilt > 45f)
+        {
+            KeepAboveGround();
+        }
     }
 
     /// <summary>Down on the turf: no more spin, rotation locked, and no bouncing back up; he slides to a stop.</summary>
@@ -125,7 +138,7 @@ public class TackledBody : MonoBehaviour
             return;
         }
         float bottom = lowestSphere - radius;
-        if (bottom < groundY)
+        if (bottom < groundY - 0.1f * radius)
         {
             body.position += Vector3.up * (groundY - bottom);
             if (body.velocity.y < 0f)

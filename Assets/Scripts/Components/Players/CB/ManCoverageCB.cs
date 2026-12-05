@@ -598,6 +598,7 @@ public class ManCoverageCB : MonoBehaviour
         }
         tackleAnimation.Begin(receiverTransform, strikeLeft, strikeRight, wrapLeftLocal, wrapRightLocal, wrapSeconds, headSide, height);
         PlayFlow.ShowBanner("TACKLED");
+        PlayFlow.TackleStarted();
     }
 
     /// <summary>
@@ -647,11 +648,28 @@ public class ManCoverageCB : MonoBehaviour
         pair = Vector3.ProjectOnPlane(pair, Vector3.up) * wrapKeepSpeed;
         Vector3 spin = Vector3.Cross(Vector3.up, receiverRunDirection) * tripSpin;
         coveredReceiver.BeTackled(pair - receiverVelocity, tackledReceiverBody.worldCenterOfMass, spin);
+        TackledPose receiverPose = coveredReceiver.GetComponent<TackledPose>();
+        if (receiverPose == null)
+        {
+            receiverPose = coveredReceiver.gameObject.AddComponent<TackledPose>();
+        }
+        receiverPose.Begin(coveredReceiver.GetPlayerHeightUnits(), receiverRunDirection);
         body.velocity = pair;
         body.angularVelocity = spin;
-        FixedJoint hold = gameObject.AddComponent<FixedJoint>();
+        // Held at the waist, not welded: his arms lock the receiver's hips to his chest (a ball joint at the
+        // wrap), so his weight drags the receiver down while the receiver is free to fold over and fall his own way.
+        ConfigurableJoint hold = gameObject.AddComponent<ConfigurableJoint>();
         hold.connectedBody = tackledReceiverBody;
         hold.enableCollision = false;
+        hold.autoConfigureConnectedAnchor = true;
+        Vector3 wrapPoint = WrapSpot(receiverTransform.position, receiverTransform.rotation);
+        hold.anchor = transform.InverseTransformPoint(wrapPoint);
+        hold.xMotion = ConfigurableJointMotion.Locked;
+        hold.yMotion = ConfigurableJointMotion.Locked;
+        hold.zMotion = ConfigurableJointMotion.Locked;
+        hold.angularXMotion = ConfigurableJointMotion.Free;
+        hold.angularYMotion = ConfigurableJointMotion.Free;
+        hold.angularZMotion = ConfigurableJointMotion.Free;
         TackledBody fall = gameObject.AddComponent<TackledBody>();
         fall.gravityMultiplier = Mathf.Max(1f, UnitsPerMeter());
         // They land together, when the receiver is down on the turf (he's the one being taken off his feet).

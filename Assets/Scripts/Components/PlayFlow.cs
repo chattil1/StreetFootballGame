@@ -82,8 +82,22 @@ public class PlayFlow : MonoBehaviour
 
     int loads;
 
+    /// <summary>T toggles slow motion for tackles (to study them); the speed is Tackle Slow Motion Scale.</summary>
+    public static bool SlowMotionTackles;
+    public static float TackleSlowMotionScale = 0.25f;
+
+    /// <summary>Called by the tackler when he leaves his feet: slows time if T slow motion is on.</summary>
+    public static void TackleStarted()
+    {
+        if (SlowMotionTackles)
+        {
+            Time.timeScale = TackleSlowMotionScale;
+        }
+    }
+
     void ResetPlay()
     {
+        Time.timeScale = 1f; // (a slow-motion tackle mustn't carry into the next play)
         interception = false;
         banner = null;
         loads++;
@@ -238,6 +252,15 @@ public class PlayFlow : MonoBehaviour
         if (restart)
         {
             RestartPlay();
+        }
+        if (keyboard != null && keyboard.tKey.wasPressedThisFrame)
+        {
+            SlowMotionTackles = !SlowMotionTackles;
+            ShowBanner(SlowMotionTackles ? "SLOW-MO TACKLES ON (T)" : "SLOW-MO TACKLES OFF (T)");
+            if (!SlowMotionTackles)
+            {
+                Time.timeScale = 1f;
+            }
         }
     }
 
