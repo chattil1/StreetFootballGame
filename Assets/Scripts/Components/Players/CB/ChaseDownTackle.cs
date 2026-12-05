@@ -43,10 +43,12 @@ public class ChaseDownTackle : MonoBehaviour
     [Range(0.1f, 1f)] public float slideDownShare = 0.45f;
 
     [Header("Runner")]
+    [Tooltip("Most he's twisted round (degrees) by the hit to face the way he's driven to the ground.")]
+    public float maxTwistDegrees = 90f;
     [Tooltip("How fast the runner's legs keep going while he carries the tackler (share of his run animation speed at the end of the hang).")]
     [Range(0f, 1f)] public float runnerLegsKeepGoing = 0.7f;
     [Tooltip("How far (degrees) the runner is already tipped over when the tackler lands from the dive (end of the hang): about the tackler's own lean, so they go down together.")]
-    public float stumbleDegrees = 50f;
+    public float stumbleDegrees = 65f;
 
     // Set by Begin
     Rigidbody cbBody, runnerBody;
@@ -67,6 +69,7 @@ public class ChaseDownTackle : MonoBehaviour
     Quaternion runnerYaw;             // the frame he falls in: facing the way he falls (away from the tackler)
     Quaternion runnerStartRotation;   // his own facing at the contact (kept: he may fall forward, sideways or back)
     Vector3 fallDirection = Vector3.forward;
+    Quaternion currentFallFrame = Quaternion.identity;
     Vector3 cbChestLocal;           // CB sternum relative to his pivot, in his own frame (from the posed skeleton)
     float runnerAnimatorSpeed = 1f, cbAnimatorSpeed = 1f;
 
@@ -180,7 +183,8 @@ public class ChaseDownTackle : MonoBehaviour
             Vector3 drive = Vector3.ProjectOnPlane(runnerBody.position - cbBody.position, Vector3.up);
             drive = drive.sqrMagnitude > 1e-4f ? drive.normalized : runDirection;
             float running = Mathf.Clamp01(runSpeed / (2f * height));
-            fallDirection = Vector3.Slerp(drive, runDirection, 0.5f * running).normalized;
+            // Mostly the way the tackler's force drives him; a fast runner's own momentum pulls it a little his way.
+            fallDirection = Vector3.Slerp(drive, runDirection, 0.25f * running).normalized;
             if (Vector3.Dot(runDirection, fallDirection) < 0f || runSpeed < 0.2f * height)
             {
                 runDirection = fallDirection; // whatever speed he has left carries him the way he falls
@@ -222,8 +226,13 @@ public class ChaseDownTackle : MonoBehaviour
         }
         // Tipped over towards the fall direction (about the horizontal axis across it), from his own facing.
         Quaternion tip = Quaternion.AngleAxis(pitch, Vector3.Cross(Vector3.up, fallDirection));
-        Quaternion runnerRotation = tip * runnerStartRotation;
+        // The hit also twists him round to face the way he's being driven (at most a quarter turn), so he goes
+        // down chest-first along the tackler's force, as in the reference.
+        Quaternion faceFall = Quaternion.RotateTowards(runnerStartRotation, runnerYaw, maxTwistDegrees);
+        float twist = Ease(t / Mathf.Max(0.02f, hangSeconds + 0.1f));
+        Quaternion runnerRotation = tip * Quaternion.Slerp(runnerStartRotation, faceFall, twist);
         Quaternion fallFrame = tip * runnerYaw;   // same tip, in the frame facing the fall: where the CB holds on
+        currentFallFrame = fallFrame;
         // Lying, his body's centre line sits his half-thickness above the turf (not through it).
         Vector3 runnerPivot = runnerStartPivot + runDirection * distance + Vector3.up * (Mathf.Sin(pitch * Mathf.Deg2Rad) * 0.1f * height);
         runnerBody.MovePosition(runnerPivot);
@@ -287,7 +296,7 @@ public class ChaseDownTackle : MonoBehaviour
         Quaternion holdFrame = runnerTransform.rotation;
         if (contact)
         {
-            holdFrame = runnerTransform.rotation * Quaternion.Inverse(runnerStartRotation) * runnerYaw;
+            holdFrame = currentFallFrame;
         }
         else
         {
@@ -361,9 +370,9 @@ public class ChaseDownTackle : MonoBehaviour
             }
             float runnerWeight = Ease(t / 0.15f);
             // Knees buckle right away at the hit, then the legs trail out straight behind him on the turf.
-            float buckle = Ease(t / 0.12f);
-            float legWeight = t < hangSeconds ? 0.8f * buckle : Mathf.Lerp(0.8f, 1f, fall);
-            float legBend = t < hangSeconds ? 0.7f * buckle : Mathf.Lerp(0.7f, 0.15f, fall);
+            float buckle = Ease(t / 0.08f);
+            float legWeight = buckle;
+            float legBend = t < hangSeconds ? 0.95f * buckle : Mathf.Lerp(0.95f, 0.15f, fall);
             float brace = t < hangSeconds ? 0f : fall;
             runnerPose.ApplyPose(runnerWeight, Mathf.Lerp(0f, 15f, hangAll) * (1f - fall), legWeight, legBend, 1f, brace, height, fallDirection);
         }

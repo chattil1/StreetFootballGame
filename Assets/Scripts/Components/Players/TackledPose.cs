@@ -63,7 +63,8 @@ public class TackledPose : MonoBehaviour
         }
         float legLength = Vector3.Distance(upper.position, lower.position) + Vector3.Distance(lower.position, foot.position);
         Vector3 straight = upper.position - up * (0.98f * legLength) + right * (side * 0.03f * height);
-        Vector3 folded = upper.position - up * (0.98f * legLength - 0.18f * height) - forward * (0.3f * height)
+        // Buckled: knees driven forward and down, shins folded back under him (about a right angle at the knee).
+        Vector3 folded = upper.position - up * (0.98f * legLength - 0.25f * height) - forward * (0.32f * height)
                          + right * (side * 0.04f * height);
         Vector3 kneeHint = upper.position + (forward * 1f - up * 0.5f) * legLength;
         ManCoverageCB.SolveArm(upper, lower, foot, Vector3.Lerp(straight, folded, bend), kneeHint, weight);
