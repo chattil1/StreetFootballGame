@@ -32,12 +32,12 @@ public class ChaseDownTackle : MonoBehaviour
     public float hangLeanDegrees = 55f;
     [Tooltip("How flat he ends up lying across the runner's back (degrees from upright).")]
     public float onTopLeanDegrees = 82f;
-    [Tooltip("Where he first grabs the runner (fraction of the runner's height: ~0.72 = shoulders / upper back).")]
-    public float firstGrabHeight = 0.72f;
+    [Tooltip("Where his chest first hits the runner (fraction of the runner's height: 0.58 = lower back / ribs, which keeps his own waist at or below the runner's waist in the dive; 0.72 = shoulders).")]
+    public float firstGrabHeight = 0.58f;
     [Tooltip("Where he slides down to and locks his arms (fraction of the runner's height: 0.5 = waist).")]
-    public float waistHeight = 0.5f;
+    public float waistHeight = 0.47f;
     [Tooltip("How high the dive arcs (fraction of his height).")]
-    public float diveHop = 0.08f;
+    public float diveHop = 0f;
 
     [Tooltip("Share of the hang it takes him to slide from the upper back down to the waist and get low (the rest he's dragged along there).")]
     [Range(0.1f, 1f)] public float slideDownShare = 0.45f;
@@ -313,6 +313,11 @@ public class ChaseDownTackle : MonoBehaviour
         Vector3 dragRight = hipsOnGround + groundBehind * (0.36f * height) + right * (0.1f * height);
         Vector3 topLeft = Local(-0.1f, 0.3f, -0.32f);
         Vector3 topRight = Local(0.1f, 0.28f, -0.36f);
+        // At rest (once they've slid to a stop): legs nearly straight, running back from his hips down to the turf.
+        Vector3 bodyBack = Vector3.ProjectOnPlane(-up, Vector3.up);
+        bodyBack = bodyBack.sqrMagnitude > 1e-4f ? bodyBack.normalized : groundBehind;
+        Vector3 restLeft = new Vector3(hips.x, groundY + 0.04f * height, hips.z) + bodyBack * (0.44f * height) - right * (0.1f * height);
+        Vector3 restRight = new Vector3(hips.x, groundY + 0.04f * height, hips.z) + bodyBack * (0.46f * height) + right * (0.1f * height);
         Vector3 leftFoot, rightFoot;
         if (!contact)
         {
@@ -324,10 +329,17 @@ public class ChaseDownTackle : MonoBehaviour
             leftFoot = Vector3.Lerp(diveLeft, dragLeft, hang);
             rightFoot = Vector3.Lerp(diveRight, dragRight, hang);
         }
-        else
+        else if (t < hangSeconds + fallSeconds)
         {
             leftFoot = Vector3.Lerp(dragLeft, topLeft, fall);
             rightFoot = Vector3.Lerp(dragRight, topRight, fall);
+        }
+        else
+        {
+            // The kick up from the landing settles: legs straighten out back down onto the turf as they slide.
+            float settle = Ease((t - hangSeconds - fallSeconds) / Mathf.Max(0.05f, slideSeconds));
+            leftFoot = Vector3.Lerp(topLeft, restLeft, settle);
+            rightFoot = Vector3.Lerp(topRight, restRight, settle);
         }
 
         float spineBend = contact ? Mathf.Lerp(10f, 20f, hang) : 10f;
