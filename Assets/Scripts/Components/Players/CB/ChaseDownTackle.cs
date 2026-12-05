@@ -48,7 +48,7 @@ public class ChaseDownTackle : MonoBehaviour
     [Tooltip("How fast the runner's legs keep going while he carries the tackler (share of his run animation speed at the end of the hang).")]
     [Range(0f, 1f)] public float runnerLegsKeepGoing = 0.7f;
     [Tooltip("How quickly the runner goes over at the hit (1 = steady fall, 3 = most of the way over while the tackler is still in the air, then easing onto the turf).")]
-    [Range(1f, 5f)] public float fallSharpness = 3f;
+    [Range(1f, 5f)] public float fallSharpness = 4f;
 
     // Set by Begin
     Rigidbody cbBody, runnerBody;
@@ -100,7 +100,7 @@ public class ChaseDownTackle : MonoBehaviour
         diveStartPivot = cbBody.position;
         diveStartRotation = cbBody.rotation;
         cbBody.isKinematic = true;
-        cbBody.interpolation = RigidbodyInterpolation.Interpolate;
+        cbBody.interpolation = RigidbodyInterpolation.None; // placed exactly every frame (see Update)
         foreach (Collider mine in GetComponentsInChildren<Collider>())
         {
             foreach (Collider his in receiver.GetComponentsInChildren<Collider>())
@@ -127,6 +127,23 @@ public class ChaseDownTackle : MonoBehaviour
     Quaternion CbRotation(Quaternion yaw, float leanDegrees)
     {
         return yaw * Quaternion.AngleAxis(leanDegrees, Vector3.right);
+    }
+
+    /// <summary>
+    /// The sequence runs every rendered frame (not on the physics steps), and the bodies are placed exactly where
+    /// they belong this frame: no waiting for the next physics step and no interpolation lag behind it, so the
+    /// runner reacts on the very frame the tackler reaches him.
+    /// </summary>
+    void Update()
+    {
+        Step();
+    }
+
+    static void Place(Rigidbody body, Vector3 position, Quaternion rotation)
+    {
+        body.transform.SetPositionAndRotation(position, rotation);
+        body.position = position;
+        body.rotation = rotation;
     }
 
     public void Step()
@@ -167,8 +184,7 @@ public class ChaseDownTackle : MonoBehaviour
         Quaternion rotation = CbRotation(Quaternion.Slerp(startYaw, yaw, ease), diveLayoutDegrees * ease);
         Vector3 pivotThen = contactThen - CbRotation(yaw, diveLayoutDegrees) * cbChestLocal;
         Vector3 pivot = Vector3.Lerp(diveStartPivot, pivotThen, ease) + Vector3.up * (Mathf.Sin(Mathf.PI * u) * diveHop * height);
-        cbBody.MovePosition(pivot);
-        cbBody.MoveRotation(rotation);
+        Place(cbBody, pivot, rotation);
 
         if (remaining <= 0f)
         {
@@ -193,12 +209,14 @@ public class ChaseDownTackle : MonoBehaviour
             runnerStartRotation = runnerBody.rotation;
             runnerStartPivot = runnerBody.position;
             runner.BeginScriptedTackle();
+            runnerBody.interpolation = RigidbodyInterpolation.None;
             runnerAnimatorSpeed = runnerAnimator != null ? runnerAnimator.speed : 1f;
             runnerPose = runner.GetComponent<TackledPose>();
             if (runnerPose == null)
             {
                 runnerPose = runner.gameObject.AddComponent<TackledPose>();
             }
+            AfterContactStep(); // the runner starts going down on this same frame
         }
     }
 
@@ -226,8 +244,7 @@ public class ChaseDownTackle : MonoBehaviour
         currentFallFrame = fallFrame;
         // Lying, his body's centre line sits his half-thickness above the turf (not through it).
         Vector3 runnerPivot = runnerStartPivot + runDirection * distance + Vector3.up * (Mathf.Sin(pitch * Mathf.Deg2Rad) * 0.1f * height);
-        runnerBody.MovePosition(runnerPivot);
-        runnerBody.MoveRotation(runnerRotation);
+        Place(runnerBody, runnerPivot, runnerRotation);
 
         // CB: chest slides from the upper back to the waist, body swinging down (knees dragging), then riding him
         // down to lie across his back.
@@ -249,8 +266,7 @@ public class ChaseDownTackle : MonoBehaviour
         Quaternion yaw = Quaternion.Slerp(contactYaw, Quaternion.LookRotation(behind, Vector3.up), slide);
         Quaternion rotation = CbRotation(yaw, lean);
         Vector3 pivot = contactPoint - rotation * cbChestLocal;
-        cbBody.MovePosition(pivot);
-        cbBody.MoveRotation(rotation);
+        Place(cbBody, pivot, rotation);
     }
 
     // ---------------------------------------------------------------------------------------------------------
@@ -359,9 +375,9 @@ public class ChaseDownTackle : MonoBehaviour
                 float wantSpeed = t < hangSeconds ? Mathf.Lerp(runnerAnimatorSpeed, runnerLegsKeepGoing * runnerAnimatorSpeed, hangAll) : 0f;
                 runnerAnimator.speed = Mathf.MoveTowards(runnerAnimator.speed, wantSpeed, 3f * Time.deltaTime);
             }
-            float runnerWeight = Ease(t / 0.15f);
+            float runnerWeight = Ease(t / 0.06f);
             // Knees buckle right away at the hit, then the legs trail out straight behind him on the turf.
-            float buckle = Ease(t / 0.08f);
+            float buckle = Ease(t / 0.05f);
             float legWeight = buckle;
             float legBend = t < hangSeconds ? 0.95f * buckle : Mathf.Lerp(0.95f, 0.15f, fall);
             float brace = t < hangSeconds ? 0f : fall;

@@ -2025,7 +2025,7 @@ public class WR : MonoBehaviour
         if (wrBody != null)
         {
             wrBody.isKinematic = true;
-            wrBody.interpolation = RigidbodyInterpolation.Interpolate;
+            wrBody.interpolation = RigidbodyInterpolation.None; // placed exactly every frame by the tackle
         }
         // The catch-helper boxes on his hands show as white cubes once his arms are posed for the fall: hide every
         // plain mesh on him (his body is a skinned mesh) except the ball.

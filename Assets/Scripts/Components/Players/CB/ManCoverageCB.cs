@@ -527,10 +527,7 @@ public class ManCoverageCB : MonoBehaviour
 
     void TackleStep()
     {
-        if (chaseDown != null)
-        {
-            chaseDown.Step();
-        }
+        // (ChaseDownTackle moves both players itself, every rendered frame.)
     }
 
     /// <summary>Velocity to stay with the receiver: mirror where he was reactionTime ago, a cushion deeper and inside.</summary>
