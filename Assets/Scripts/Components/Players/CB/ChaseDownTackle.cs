@@ -29,7 +29,7 @@ public class ChaseDownTackle : MonoBehaviour
     [Tooltip("How far through the dive the hit lands on the runner (his arms and shoulder reach him before his chest does): from here the runner is going down while the tackler finishes the dive onto him.")]
     [Range(0.2f, 1f)] public float impactAtDiveFraction = 0.5f;
     public float hangSeconds = 0.1f;
-    public float fallSeconds = 0.4f;
+    public float fallSeconds = 0.45f;
     public float slideSeconds = 0.45f;
 
     [Header("Tackler")]
@@ -55,11 +55,11 @@ public class ChaseDownTackle : MonoBehaviour
     [Tooltip("How fast the runner's legs keep going while he carries the tackler (share of his run animation speed at the end of the hang).")]
     [Range(0f, 1f)] public float runnerLegsKeepGoing = 0.7f;
     [Tooltip("How quickly the runner goes over at the hit (1 = steady fall, 3 = most of the way over while the tackler is still in the air, then easing onto the turf).")]
-    [Range(1f, 6f)] public float fallSharpness = 4f;
+    [Range(1f, 6f)] public float fallSharpness = 3.5f;
     [Tooltip("The timings above (Hang Seconds, Fall Seconds, Fall Sharpness) are for a receiver at full speed going the way he's hit: his momentum carries him a step before he goes down. The slower he's going that way, the sooner and faster he drops; standing still he goes down at once:")]
     public float standingHangSeconds = 0f;
-    [Range(1f, 8f)] public float standingFallSharpness = 6f;
-    public float standingFallSeconds = 0.28f;
+    [Range(1f, 8f)] public float standingFallSharpness = 4.5f;
+    public float standingFallSeconds = 0.38f;
 
     // Set by Begin
     Rigidbody cbBody, runnerBody;
