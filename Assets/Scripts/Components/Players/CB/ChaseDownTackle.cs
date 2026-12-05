@@ -21,7 +21,7 @@ public class ChaseDownTackle : MonoBehaviour
 {
     [Header("Timing (seconds)")]
     public float diveSeconds = 0.22f;
-    public float hangSeconds = 0.2f;
+    public float hangSeconds = 0.1f;
     public float fallSeconds = 0.4f;
     public float slideSeconds = 0.45f;
 
@@ -75,7 +75,7 @@ public class ChaseDownTackle : MonoBehaviour
     Vector3 fallDirection = Vector3.forward;
     Quaternion currentFallFrame = Quaternion.identity;
     // The timings for this tackle (between the standing and full-speed values, by how fast he was going the way he's hit)
-    float activeHang = 0.2f, activeFall = 0.4f, activeSharpness = 4f;
+    float activeHang = 0.1f, activeFall = 0.4f, activeSharpness = 4f;
     Vector3 cbChestLocal;           // CB sternum relative to his pivot, in his own frame (from the posed skeleton)
     float runnerAnimatorSpeed = 1f, cbAnimatorSpeed = 1f;
 
