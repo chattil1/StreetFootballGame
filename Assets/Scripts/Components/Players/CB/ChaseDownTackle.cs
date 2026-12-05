@@ -39,9 +39,14 @@ public class ChaseDownTackle : MonoBehaviour
     [Tooltip("How high the dive arcs (fraction of his height).")]
     public float diveHop = 0.08f;
 
+    [Tooltip("Share of the hang it takes him to slide from the upper back down to the waist and get low (the rest he's dragged along there).")]
+    [Range(0.1f, 1f)] public float slideDownShare = 0.45f;
+
     [Header("Runner")]
+    [Tooltip("How fast the runner's legs keep going while he carries the tackler (share of his run animation speed at the end of the hang).")]
+    [Range(0f, 1f)] public float runnerLegsKeepGoing = 0.7f;
     [Tooltip("How far (degrees) the runner bends forward / stumbles while carrying the tackler.")]
-    public float stumbleDegrees = 20f;
+    public float stumbleDegrees = 25f;
 
     // Set by Begin
     Rigidbody cbBody, runnerBody;
@@ -226,7 +231,8 @@ public class ChaseDownTackle : MonoBehaviour
 
         // CB: chest slides from the upper back to the waist, body swinging down (knees dragging), then riding him
         // down to lie across his back.
-        float slide = Ease(t / Mathf.Max(0.02f, hangSeconds));
+        // Slides down to the waist and gets low quickly (as in the reference), then is dragged along there.
+        float slide = Ease(t / Mathf.Max(0.02f, hangSeconds * slideDownShare));
         float grab = Mathf.Lerp(firstGrabHeight, waistHeight, slide) * height;
         Vector3 contactPoint = ContactPoint(runnerPivot, fallFrame, grab);
         float lean;
@@ -263,7 +269,8 @@ public class ChaseDownTackle : MonoBehaviour
         Vector3 right = transform.right, up = transform.up, forward = transform.forward;
 
         float t = contact ? Time.time - contactTime : -1f;
-        float hang = contact ? Ease(t / Mathf.Max(0.02f, hangSeconds)) : 0f;
+        float hang = contact ? Ease(t / Mathf.Max(0.02f, hangSeconds * slideDownShare)) : 0f;
+        float hangAll = contact ? Ease(t / Mathf.Max(0.02f, hangSeconds)) : 0f;
         float fall = contact ? Ease((t - hangSeconds) / Mathf.Max(0.02f, fallSeconds)) : 0f;
 
         // --- CB arms: reaching for the shoulders in the dive, then locked around him, sliding to the waist.
@@ -342,14 +349,15 @@ public class ChaseDownTackle : MonoBehaviour
         {
             if (runnerAnimator != null)
             {
-                float wantSpeed = t < hangSeconds ? Mathf.Lerp(runnerAnimatorSpeed, 0.35f * runnerAnimatorSpeed, hang) : 0f;
+                // His legs keep driving (a stumbling run) while he carries him, then stop as he goes down.
+                float wantSpeed = t < hangSeconds ? Mathf.Lerp(runnerAnimatorSpeed, runnerLegsKeepGoing * runnerAnimatorSpeed, hangAll) : 0f;
                 runnerAnimator.speed = Mathf.MoveTowards(runnerAnimator.speed, wantSpeed, 3f * Time.deltaTime);
             }
             float runnerWeight = Ease(t / 0.15f);
-            float legWeight = t < hangSeconds ? 0.3f * hang : Mathf.Lerp(0.3f, 1f, fall);
-            float legBend = t < hangSeconds ? 0.5f * hang : Mathf.Lerp(0.5f, 0.1f, fall);
+            float legWeight = t < hangSeconds ? 0.3f * hangAll : Mathf.Lerp(0.3f, 1f, fall);
+            float legBend = t < hangSeconds ? 0.5f * hangAll : Mathf.Lerp(0.5f, 0.1f, fall);
             float brace = t < hangSeconds ? 0f : fall;
-            runnerPose.ApplyPose(runnerWeight, Mathf.Lerp(0f, 15f, hang) * (1f - fall), legWeight, legBend, 1f, brace, height, fallDirection);
+            runnerPose.ApplyPose(runnerWeight, Mathf.Lerp(0f, 15f, hangAll) * (1f - fall), legWeight, legBend, 1f, brace, height, fallDirection);
         }
     }
 }
