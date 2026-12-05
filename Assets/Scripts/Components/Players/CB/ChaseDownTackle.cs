@@ -43,12 +43,12 @@ public class ChaseDownTackle : MonoBehaviour
     [Range(0.1f, 1f)] public float slideDownShare = 0.45f;
 
     [Header("Runner")]
-    [Tooltip("Most he's twisted round (degrees) by the hit to face the way he's driven to the ground.")]
-    public float maxTwistDegrees = 90f;
+    [Tooltip("Most he's turned round (degrees), over the fall, to face the way he's driven to the ground (180 = always ends facing it).")]
+    public float maxTwistDegrees = 180f;
     [Tooltip("How fast the runner's legs keep going while he carries the tackler (share of his run animation speed at the end of the hang).")]
     [Range(0f, 1f)] public float runnerLegsKeepGoing = 0.7f;
-    [Tooltip("How far (degrees) the runner is already tipped over when the tackler lands from the dive (end of the hang): about the tackler's own lean, so they go down together.")]
-    public float stumbleDegrees = 65f;
+    [Tooltip("How quickly the runner goes over at the hit (1 = steady fall, 3 = most of the way over while the tackler is still in the air, then easing onto the turf).")]
+    [Range(1f, 5f)] public float fallSharpness = 3f;
 
     // Set by Begin
     Rigidbody cbBody, runnerBody;
@@ -210,26 +210,17 @@ public class ChaseDownTackle : MonoBehaviour
         // Runner: slowing to a stop along his line, stumbling, then pitching forward onto the turf.
         float tc = Mathf.Min(t, total);
         float distance = runSpeed * (tc - tc * tc / (2f * total));
-        // One continuous tip from the hit to the turf: his legs are taken out at once, so he goes over fast at
-        // first (already about as far over as the tackler, Stumble Degrees, when the tackler lands) and eases
-        // onto the turf.
-        float pitch;
-        if (t < hangSeconds)
-        {
-            float u = t / Mathf.Max(0.02f, hangSeconds);
-            pitch = stumbleDegrees * (1f - (1f - u) * (1f - u));
-        }
-        else
-        {
-            float u = Mathf.Clamp01((t - hangSeconds) / Mathf.Max(0.02f, fallSeconds));
-            pitch = stumbleDegrees + (90f - stumbleDegrees) * (u * (2f - u));
-        }
+        // One continuous fall from the moment of the hit to the turf: he starts going over at once (fastest right
+        // at the hit, his legs taken out) and eases onto the ground as the hang and fall end; while he falls he's
+        // turned round to face the way the tackler drives him, finishing as he lands.
+        float down = Mathf.Clamp01(t / Mathf.Max(0.05f, hangSeconds + fallSeconds));
+        float pitch = 90f * (1f - Mathf.Pow(1f - down, fallSharpness));
         // Tipped over towards the fall direction (about the horizontal axis across it), from his own facing.
         Quaternion tip = Quaternion.AngleAxis(pitch, Vector3.Cross(Vector3.up, fallDirection));
-        // The hit also twists him round to face the way he's being driven (at most a quarter turn), so he goes
+        // While he falls he turns to face the way he is being driven (up to Max Twist Degrees), finishing as he lands,
         // down chest-first along the tackler's force, as in the reference.
         Quaternion faceFall = Quaternion.RotateTowards(runnerStartRotation, runnerYaw, maxTwistDegrees);
-        float twist = Ease(t / Mathf.Max(0.02f, hangSeconds + 0.1f));
+        float twist = Ease(down);
         Quaternion runnerRotation = tip * Quaternion.Slerp(runnerStartRotation, faceFall, twist);
         Quaternion fallFrame = tip * runnerYaw;   // same tip, in the frame facing the fall: where the CB holds on
         currentFallFrame = fallFrame;
