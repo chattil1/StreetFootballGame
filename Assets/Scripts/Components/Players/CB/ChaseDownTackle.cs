@@ -311,8 +311,6 @@ public class ChaseDownTackle : MonoBehaviour
         Vector3 hipsOnGround = new Vector3(hips.x, groundY + 0.04f * height, hips.z);
         Vector3 dragLeft = hipsOnGround + groundBehind * (0.32f * height) - right * (0.1f * height);
         Vector3 dragRight = hipsOnGround + groundBehind * (0.36f * height) + right * (0.1f * height);
-        Vector3 topLeft = Local(-0.1f, 0.3f, -0.32f);
-        Vector3 topRight = Local(0.1f, 0.28f, -0.36f);
         // At rest (once they've slid to a stop): legs nearly straight, running back from his hips down to the turf.
         Vector3 bodyBack = Vector3.ProjectOnPlane(-up, Vector3.up);
         bodyBack = bodyBack.sqrMagnitude > 1e-4f ? bodyBack.normalized : groundBehind;
@@ -329,17 +327,13 @@ public class ChaseDownTackle : MonoBehaviour
             leftFoot = Vector3.Lerp(diveLeft, dragLeft, hang);
             rightFoot = Vector3.Lerp(diveRight, dragRight, hang);
         }
-        else if (t < hangSeconds + fallSeconds)
-        {
-            leftFoot = Vector3.Lerp(dragLeft, topLeft, fall);
-            rightFoot = Vector3.Lerp(dragRight, topRight, fall);
-        }
         else
         {
-            // The kick up from the landing settles: legs straighten out back down onto the turf as they slide.
-            float settle = Ease((t - hangSeconds - fallSeconds) / Mathf.Max(0.05f, slideSeconds));
-            leftFoot = Vector3.Lerp(topLeft, restLeft, settle);
-            rightFoot = Vector3.Lerp(topRight, restRight, settle);
+            // On the way down his legs straighten out smoothly from the drag, so they're straight (just a soft
+            // knee) by the time he hits the turf, and stay that way through the slide.
+            float straighten = Ease((t - hangSeconds) / Mathf.Max(0.05f, 0.85f * fallSeconds));
+            leftFoot = Vector3.Lerp(dragLeft, restLeft, straighten);
+            rightFoot = Vector3.Lerp(dragRight, restRight, straighten);
         }
 
         float spineBend = contact ? Mathf.Lerp(10f, 20f, hang) : 10f;
