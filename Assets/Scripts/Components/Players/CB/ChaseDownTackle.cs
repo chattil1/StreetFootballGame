@@ -48,7 +48,11 @@ public class ChaseDownTackle : MonoBehaviour
     [Tooltip("How fast the runner's legs keep going while he carries the tackler (share of his run animation speed at the end of the hang).")]
     [Range(0f, 1f)] public float runnerLegsKeepGoing = 0.7f;
     [Tooltip("How quickly the runner goes over at the hit (1 = steady fall, 3 = most of the way over while the tackler is still in the air, then easing onto the turf).")]
-    [Range(1f, 5f)] public float fallSharpness = 4f;
+    [Range(1f, 6f)] public float fallSharpness = 4f;
+    [Tooltip("The timings above (Hang Seconds, Fall Seconds, Fall Sharpness) are for a receiver at full speed going the way he's hit: his momentum carries him a step before he goes down. The slower he's going that way, the sooner and faster he drops; standing still he goes down at once:")]
+    public float standingHangSeconds = 0.03f;
+    [Range(1f, 8f)] public float standingFallSharpness = 6f;
+    public float standingFallSeconds = 0.32f;
 
     // Set by Begin
     Rigidbody cbBody, runnerBody;
@@ -70,10 +74,12 @@ public class ChaseDownTackle : MonoBehaviour
     Quaternion runnerStartRotation;   // his own facing at the contact (kept: he may fall forward, sideways or back)
     Vector3 fallDirection = Vector3.forward;
     Quaternion currentFallFrame = Quaternion.identity;
+    // The timings for this tackle (between the standing and full-speed values, by how fast he was going the way he's hit)
+    float activeHang = 0.2f, activeFall = 0.4f, activeSharpness = 4f;
     Vector3 cbChestLocal;           // CB sternum relative to his pivot, in his own frame (from the posed skeleton)
     float runnerAnimatorSpeed = 1f, cbAnimatorSpeed = 1f;
 
-    public bool Finished => contact && Time.time - contactTime > hangSeconds + fallSeconds + slideSeconds;
+    public bool Finished => contact && Time.time - contactTime > activeHang + activeFall + slideSeconds;
 
     public void Begin(Rigidbody tacklerBody, WR receiver, float playerHeight, float ground)
     {
@@ -206,6 +212,12 @@ public class ChaseDownTackle : MonoBehaviour
                 runDirection = fallDirection; // whatever speed he has left carries him the way he falls
             }
             runnerYaw = Quaternion.LookRotation(fallDirection, Vector3.up);
+            // How much momentum he has going the way he's hit (0 = standing / going the other way, 1 = full speed):
+            // that's what carries him on before he goes down.
+            float carry = Mathf.Clamp01(Vector3.Dot(runnerVelocity, fallDirection) / Mathf.Max(1e-3f, runner.GetTargetSpeed()));
+            activeHang = Mathf.Lerp(standingHangSeconds, hangSeconds, carry);
+            activeFall = Mathf.Lerp(standingFallSeconds, fallSeconds, carry);
+            activeSharpness = Mathf.Lerp(standingFallSharpness, fallSharpness, carry);
             runnerStartRotation = runnerBody.rotation;
             runnerStartPivot = runnerBody.position;
             runner.BeginScriptedTackle();
@@ -223,7 +235,7 @@ public class ChaseDownTackle : MonoBehaviour
     void AfterContactStep()
     {
         float t = Time.time - contactTime;
-        float total = hangSeconds + fallSeconds + slideSeconds;
+        float total = activeHang + activeFall + slideSeconds;
 
         // Runner: slowing to a stop along his line, stumbling, then pitching forward onto the turf.
         float tc = Mathf.Min(t, total);
@@ -231,8 +243,8 @@ public class ChaseDownTackle : MonoBehaviour
         // One continuous fall from the moment of the hit to the turf: he starts going over at once (fastest right
         // at the hit, his legs taken out) and eases onto the ground as the hang and fall end; while he falls he's
         // turned round to face the way the tackler drives him, finishing as he lands.
-        float down = Mathf.Clamp01(t / Mathf.Max(0.05f, hangSeconds + fallSeconds));
-        float pitch = 90f * (1f - Mathf.Pow(1f - down, fallSharpness));
+        float down = Mathf.Clamp01(t / Mathf.Max(0.05f, activeHang + activeFall));
+        float pitch = 90f * (1f - Mathf.Pow(1f - down, activeSharpness));
         // Tipped over towards the fall direction (about the horizontal axis across it), from his own facing.
         Quaternion tip = Quaternion.AngleAxis(pitch, Vector3.Cross(Vector3.up, fallDirection));
         // While he falls he turns to face the way he is being driven (up to Max Twist Degrees), finishing as he lands,
@@ -249,17 +261,17 @@ public class ChaseDownTackle : MonoBehaviour
         // CB: chest slides from the upper back to the waist, body swinging down (knees dragging), then riding him
         // down to lie across his back.
         // Slides down to the waist and gets low quickly (as in the reference), then is dragged along there.
-        float slide = Ease(t / Mathf.Max(0.02f, hangSeconds * slideDownShare));
+        float slide = Ease(t / Mathf.Max(0.02f, activeHang * slideDownShare));
         float grab = Mathf.Lerp(firstGrabHeight, waistHeight, slide) * height;
         Vector3 contactPoint = ContactPoint(runnerPivot, fallFrame, grab);
         float lean;
-        if (t < hangSeconds)
+        if (t < activeHang)
         {
             lean = Mathf.Lerp(diveLayoutDegrees, hangLeanDegrees, slide);
         }
         else
         {
-            lean = Mathf.Lerp(hangLeanDegrees, onTopLeanDegrees, Ease((t - hangSeconds) / Mathf.Max(0.02f, fallSeconds)));
+            lean = Mathf.Lerp(hangLeanDegrees, onTopLeanDegrees, Ease((t - activeHang) / Mathf.Max(0.02f, activeFall)));
         }
         // He comes round behind the runner, a little to the side he came from.
         Vector3 behind = Quaternion.AngleAxis(-side * 25f, Vector3.up) * fallDirection;
@@ -285,9 +297,9 @@ public class ChaseDownTackle : MonoBehaviour
         Vector3 right = transform.right, up = transform.up, forward = transform.forward;
 
         float t = contact ? Time.time - contactTime : -1f;
-        float hang = contact ? Ease(t / Mathf.Max(0.02f, hangSeconds * slideDownShare)) : 0f;
-        float hangAll = contact ? Ease(t / Mathf.Max(0.02f, hangSeconds)) : 0f;
-        float fall = contact ? Ease((t - hangSeconds) / Mathf.Max(0.02f, fallSeconds)) : 0f;
+        float hang = contact ? Ease(t / Mathf.Max(0.02f, activeHang * slideDownShare)) : 0f;
+        float hangAll = contact ? Ease(t / Mathf.Max(0.02f, activeHang)) : 0f;
+        float fall = contact ? Ease((t - activeHang) / Mathf.Max(0.02f, activeFall)) : 0f;
 
         // --- CB arms: reaching for the shoulders in the dive, then locked around him, sliding to the waist.
         float diveU = Mathf.Clamp01(sinceStart / Mathf.Max(0.02f, diveSeconds));
@@ -338,7 +350,7 @@ public class ChaseDownTackle : MonoBehaviour
             leftFoot = diveLeft;
             rightFoot = diveRight;
         }
-        else if (t < hangSeconds)
+        else if (t < activeHang)
         {
             leftFoot = Vector3.Lerp(diveLeft, dragLeft, hang);
             rightFoot = Vector3.Lerp(diveRight, dragRight, hang);
@@ -347,7 +359,7 @@ public class ChaseDownTackle : MonoBehaviour
         {
             // On the way down his legs straighten out smoothly from the drag, so they're straight (just a soft
             // knee) by the time he hits the turf, and stay that way through the slide.
-            float straighten = Ease((t - hangSeconds) / Mathf.Max(0.05f, 0.85f * fallSeconds));
+            float straighten = Ease((t - activeHang) / Mathf.Max(0.05f, 0.85f * activeFall));
             leftFoot = Vector3.Lerp(dragLeft, restLeft, straighten);
             rightFoot = Vector3.Lerp(dragRight, restRight, straighten);
         }
@@ -372,15 +384,15 @@ public class ChaseDownTackle : MonoBehaviour
             if (runnerAnimator != null)
             {
                 // His legs keep driving (a stumbling run) while he carries him, then stop as he goes down.
-                float wantSpeed = t < hangSeconds ? Mathf.Lerp(runnerAnimatorSpeed, runnerLegsKeepGoing * runnerAnimatorSpeed, hangAll) : 0f;
+                float wantSpeed = t < activeHang ? Mathf.Lerp(runnerAnimatorSpeed, runnerLegsKeepGoing * runnerAnimatorSpeed, hangAll) : 0f;
                 runnerAnimator.speed = Mathf.MoveTowards(runnerAnimator.speed, wantSpeed, 3f * Time.deltaTime);
             }
             float runnerWeight = Ease(t / 0.06f);
             // Knees buckle right away at the hit, then the legs trail out straight behind him on the turf.
             float buckle = Ease(t / 0.05f);
             float legWeight = buckle;
-            float legBend = t < hangSeconds ? 0.95f * buckle : Mathf.Lerp(0.95f, 0.15f, fall);
-            float brace = t < hangSeconds ? 0f : fall;
+            float legBend = t < activeHang ? 0.95f * buckle : Mathf.Lerp(0.95f, 0.15f, fall);
+            float brace = t < activeHang ? 0f : fall;
             runnerPose.ApplyPose(runnerWeight, Mathf.Lerp(0f, 15f, hangAll) * (1f - fall), legWeight, legBend, 1f, brace, height, fallDirection);
         }
     }
