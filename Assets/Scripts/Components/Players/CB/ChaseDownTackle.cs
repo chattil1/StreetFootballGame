@@ -1,0 +1,322 @@
+using UnityEngine;
+
+/// <summary>
+/// A chase-down tackle, played as a timed sequence (modelled on an NFL chase-down from behind):
+///
+///  1. Dive   - the CB leaves his feet and lays out at the runner from behind / the side, arms reaching for his
+///              shoulders, and lands on his upper back with his arms around his chest.
+///  2. Hang   - the runner carries him a step or two: the CB slides down to the waist with his arms locked around
+///              it, his body swinging down and his knees dragging on the turf; the runner stumbles, bending at the
+///              waist, still running but slowing.
+///  3. Fall   - the runner's legs are gone: he pitches forward to the turf (face down), right arm out to break the
+///              fall, ball tucked in his left; the CB rides him down and ends up lying across his back, arms still
+///              around his waist, knees bent with his feet up in the air.
+///  4. Slide  - they slide to a stop together.
+///
+/// Both bodies are moved directly (kinematic) for the whole sequence, so nothing can bounce, spin away or sink
+/// into the ground; the limbs are posed in code over the animation (TackleAnimation for the CB, TackledPose for
+/// the runner). Distances are fractions of the players' height; times are seconds.
+/// </summary>
+public class ChaseDownTackle : MonoBehaviour
+{
+    [Header("Timing (seconds)")]
+    public float diveSeconds = 0.22f;
+    public float hangSeconds = 0.35f;
+    public float fallSeconds = 0.4f;
+    public float slideSeconds = 0.45f;
+
+    [Header("Tackler")]
+    [Tooltip("How flat he lays out in the dive (degrees from upright).")]
+    public float diveLayoutDegrees = 70f;
+    [Tooltip("How upright he swings down to while hanging on the runner's waist, knees dragging (degrees from upright).")]
+    public float hangLeanDegrees = 30f;
+    [Tooltip("How flat he ends up lying across the runner's back (degrees from upright).")]
+    public float onTopLeanDegrees = 82f;
+    [Tooltip("Where he first grabs the runner (fraction of the runner's height: ~0.72 = shoulders / upper back).")]
+    public float firstGrabHeight = 0.72f;
+    [Tooltip("Where he slides down to and locks his arms (fraction of the runner's height: 0.5 = waist).")]
+    public float waistHeight = 0.5f;
+    [Tooltip("How high the dive arcs (fraction of his height).")]
+    public float diveHop = 0.08f;
+
+    [Header("Runner")]
+    [Tooltip("How far (degrees) the runner bends forward / stumbles while carrying the tackler.")]
+    public float stumbleDegrees = 20f;
+
+    // Set by Begin
+    Rigidbody cbBody, runnerBody;
+    WR runner;
+    TackleAnimation cbPose;
+    TackledPose runnerPose;
+    Animator cbAnimator, runnerAnimator;
+    float height, groundY;
+    float startTime, contactTime = -1f;
+    bool contact;
+    int side;                       // which side of the runner's back he comes in from (+1 = runner's right)
+    Vector3 diveStartPivot;
+    Quaternion diveStartRotation;
+    Quaternion contactYaw;          // CB yaw at contact
+    Vector3 runDirection = Vector3.forward;
+    float runSpeed;
+    Vector3 runnerStartPivot;
+    Quaternion runnerYaw;
+    Vector3 cbChestLocal;           // CB sternum relative to his pivot, in his own frame (from the posed skeleton)
+    float runnerAnimatorSpeed = 1f, cbAnimatorSpeed = 1f;
+
+    public bool Finished => contact && Time.time - contactTime > hangSeconds + fallSeconds + slideSeconds;
+
+    public void Begin(Rigidbody tacklerBody, WR receiver, float playerHeight, float ground)
+    {
+        cbBody = tacklerBody;
+        runner = receiver;
+        runnerBody = receiver.GetComponent<Rigidbody>();
+        height = playerHeight;
+        groundY = ground;
+        startTime = Time.time;
+        cbAnimator = GetComponent<Animator>();
+        runnerAnimator = receiver.GetComponent<Animator>();
+        cbAnimatorSpeed = cbAnimator != null ? cbAnimator.speed : 1f;
+
+        cbPose = GetComponent<TackleAnimation>();
+        if (cbPose == null)
+        {
+            cbPose = gameObject.AddComponent<TackleAnimation>();
+        }
+        cbChestLocal = Vector3.up * (0.7f * height);
+
+        Vector3 fromRunner = Vector3.ProjectOnPlane(transform.position - receiver.transform.position, Vector3.up);
+        side = Vector3.Dot(fromRunner, receiver.transform.right) >= 0f ? 1 : -1;
+
+        diveStartPivot = cbBody.position;
+        diveStartRotation = cbBody.rotation;
+        cbBody.isKinematic = true;
+        cbBody.interpolation = RigidbodyInterpolation.Interpolate;
+        foreach (Collider mine in GetComponentsInChildren<Collider>())
+        {
+            foreach (Collider his in receiver.GetComponentsInChildren<Collider>())
+            {
+                Physics.IgnoreCollision(mine, his, true);
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------------------
+    // Bodies (FixedUpdate)
+    // ---------------------------------------------------------------------------------------------------------
+
+    static float Ease(float u) => Mathf.SmoothStep(0f, 1f, u);
+
+    /// <summary>A point on the runner's back: height h up his body, on the side the CB came from, at his chest's depth.</summary>
+    Vector3 ContactPoint(Vector3 runnerPivot, Quaternion runnerRotation, float h)
+    {
+        Vector3 back = new Vector3(side * 0.45f, 0f, -1f).normalized;
+        float depth = 0.09f * height + 0.065f * height; // half his body + the CB's chest
+        return runnerPivot + runnerRotation * (Vector3.up * h + back * depth);
+    }
+
+    Quaternion CbRotation(Quaternion yaw, float leanDegrees)
+    {
+        return yaw * Quaternion.AngleAxis(leanDegrees, Vector3.right);
+    }
+
+    public void Step()
+    {
+        if (runnerBody == null)
+        {
+            return;
+        }
+        if (!contact)
+        {
+            DiveStep();
+        }
+        else
+        {
+            AfterContactStep();
+        }
+    }
+
+    void DiveStep()
+    {
+        float elapsed = Time.time - startTime;
+        float remaining = Mathf.Max(0f, diveSeconds - elapsed);
+        float u = Mathf.Clamp01(elapsed / Mathf.Max(0.02f, diveSeconds));
+        float ease = 1f - (1f - u) * (1f - u); // fast off his feet, then reaching
+
+        // The runner is still running (under the player's control): aim at where he'll be at the contact.
+        Vector3 runnerVelocity = Vector3.ProjectOnPlane(runnerBody.velocity, Vector3.up);
+        Vector3 runnerThen = runnerBody.position + runnerVelocity * remaining;
+        Quaternion runnerYawNow = Quaternion.LookRotation(Vector3.ProjectOnPlane(runner.transform.forward, Vector3.up).normalized, Vector3.up);
+        Vector3 contactThen = ContactPoint(runnerThen, runnerYawNow, firstGrabHeight * height);
+
+        Vector3 toContact = Vector3.ProjectOnPlane(contactThen - diveStartPivot, Vector3.up);
+        Quaternion yaw = toContact.sqrMagnitude > 1e-4f ? Quaternion.LookRotation(toContact.normalized, Vector3.up) : diveStartRotation;
+        Quaternion startYaw = Quaternion.LookRotation(Vector3.ProjectOnPlane(diveStartRotation * Vector3.forward, Vector3.up).normalized, Vector3.up);
+        Quaternion rotation = CbRotation(Quaternion.Slerp(startYaw, yaw, ease), diveLayoutDegrees * ease);
+        Vector3 pivotThen = contactThen - CbRotation(yaw, diveLayoutDegrees) * cbChestLocal;
+        Vector3 pivot = Vector3.Lerp(diveStartPivot, pivotThen, ease) + Vector3.up * (Mathf.Sin(Mathf.PI * u) * diveHop * height);
+        cbBody.MovePosition(pivot);
+        cbBody.MoveRotation(rotation);
+
+        if (remaining <= 0f)
+        {
+            // Contact: the runner is ours now.
+            contact = true;
+            contactTime = Time.time;
+            contactYaw = yaw;
+            runSpeed = runnerVelocity.magnitude;
+            runDirection = runSpeed > 0.2f * height ? runnerVelocity / runSpeed : Vector3.ProjectOnPlane(runner.transform.forward, Vector3.up).normalized;
+            runnerYaw = Quaternion.LookRotation(runDirection, Vector3.up);
+            runnerStartPivot = runnerBody.position;
+            runner.BeginScriptedTackle();
+            runnerAnimatorSpeed = runnerAnimator != null ? runnerAnimator.speed : 1f;
+            runnerPose = runner.GetComponent<TackledPose>();
+            if (runnerPose == null)
+            {
+                runnerPose = runner.gameObject.AddComponent<TackledPose>();
+            }
+        }
+    }
+
+    void AfterContactStep()
+    {
+        float t = Time.time - contactTime;
+        float total = hangSeconds + fallSeconds + slideSeconds;
+
+        // Runner: slowing to a stop along his line, stumbling, then pitching forward onto the turf.
+        float tc = Mathf.Min(t, total);
+        float distance = runSpeed * (tc - tc * tc / (2f * total));
+        float pitch;
+        if (t < hangSeconds)
+        {
+            pitch = stumbleDegrees * Ease(t / hangSeconds);
+        }
+        else if (t < hangSeconds + fallSeconds)
+        {
+            float u = (t - hangSeconds) / fallSeconds;
+            pitch = stumbleDegrees + (90f - stumbleDegrees) * u * u; // goes like a falling tree: slow, then fast
+        }
+        else
+        {
+            pitch = 90f;
+        }
+        Quaternion runnerRotation = runnerYaw * Quaternion.AngleAxis(pitch, Vector3.right);
+        // Lying, his body's centre line sits his half-thickness above the turf (not through it).
+        Vector3 runnerPivot = runnerStartPivot + runDirection * distance + Vector3.up * (Mathf.Sin(pitch * Mathf.Deg2Rad) * 0.1f * height);
+        runnerBody.MovePosition(runnerPivot);
+        runnerBody.MoveRotation(runnerRotation);
+
+        // CB: chest slides from the upper back to the waist, body swinging down (knees dragging), then riding him
+        // down to lie across his back.
+        float slide = Ease(t / Mathf.Max(0.02f, hangSeconds));
+        float grab = Mathf.Lerp(firstGrabHeight, waistHeight, slide) * height;
+        Vector3 contactPoint = ContactPoint(runnerPivot, runnerRotation, grab);
+        float lean;
+        if (t < hangSeconds)
+        {
+            lean = Mathf.Lerp(diveLayoutDegrees, hangLeanDegrees, slide);
+        }
+        else
+        {
+            lean = Mathf.Lerp(hangLeanDegrees, onTopLeanDegrees, Ease((t - hangSeconds) / Mathf.Max(0.02f, fallSeconds)));
+        }
+        // He comes round behind the runner, a little to the side he came from.
+        Vector3 behind = Quaternion.AngleAxis(-side * 25f, Vector3.up) * runDirection;
+        Quaternion yaw = Quaternion.Slerp(contactYaw, Quaternion.LookRotation(behind, Vector3.up), slide);
+        Quaternion rotation = CbRotation(yaw, lean);
+        Vector3 pivot = contactPoint - rotation * cbChestLocal;
+        cbBody.MovePosition(pivot);
+        cbBody.MoveRotation(rotation);
+    }
+
+    // ---------------------------------------------------------------------------------------------------------
+    // Limbs (LateUpdate, after the animators)
+    // ---------------------------------------------------------------------------------------------------------
+
+    public void LatePose()
+    {
+        if (runner == null || cbPose == null)
+        {
+            return;
+        }
+        float sinceStart = Time.time - startTime;
+        float weight = Ease(sinceStart / 0.08f);
+        Transform runnerTransform = runner.transform;
+        Vector3 right = transform.right, up = transform.up, forward = transform.forward;
+
+        float t = contact ? Time.time - contactTime : -1f;
+        float hang = contact ? Ease(t / Mathf.Max(0.02f, hangSeconds)) : 0f;
+        float fall = contact ? Ease((t - hangSeconds) / Mathf.Max(0.02f, fallSeconds)) : 0f;
+
+        // --- CB arms: reaching for the shoulders in the dive, then locked around him, sliding to the waist.
+        float diveU = Mathf.Clamp01(sinceStart / Mathf.Max(0.02f, diveSeconds));
+        float grabFraction = contact ? Mathf.Lerp(firstGrabHeight, waistHeight, hang) : firstGrabHeight;
+        float h = grabFraction * height;
+        // In the runner's own frame: reaching = at the sides of his back; locked = hands meeting at the front of him.
+        Vector3 reachLeft = new Vector3(-0.15f * height, h + 0.03f * height, -0.04f * height);
+        Vector3 reachRight = new Vector3(0.15f * height, h + 0.03f * height, -0.04f * height);
+        Vector3 lockedLeft = new Vector3(-0.06f * height, h, 0.09f * height);
+        Vector3 lockedRight = new Vector3(0.06f * height, h, 0.09f * height);
+        float wrapped = contact ? Ease(t / 0.15f) : Ease((diveU - 0.7f) / 0.3f) * 0.4f;
+        Vector3 leftHand = runnerTransform.position + runnerTransform.rotation * Vector3.Lerp(reachLeft, lockedLeft, wrapped);
+        Vector3 rightHand = runnerTransform.position + runnerTransform.rotation * Vector3.Lerp(reachRight, lockedRight, wrapped);
+
+        // --- CB legs: trailing in the dive; knees dragging on the turf while hanging on; on top, knees bent with
+        // the feet up in the air.
+        Vector3 hips = transform.position + up * (0.53f * height);
+        Vector3 Local(float x, float y, float z) => transform.position + right * (x * height) + up * (y * height) + forward * (z * height);
+        float nearSign = -side; // the leg away from the runner trails straight
+        Vector3 diveLeft = Local(-0.1f, nearSign < 0 ? 0.2f : 0.3f, nearSign < 0 ? -0.42f : -0.25f);
+        Vector3 diveRight = Local(0.1f, nearSign > 0 ? 0.2f : 0.3f, nearSign > 0 ? -0.42f : -0.25f);
+        Vector3 groundBehind = Vector3.ProjectOnPlane(-forward, Vector3.up).normalized;
+        Vector3 hipsOnGround = new Vector3(hips.x, groundY + 0.04f * height, hips.z);
+        Vector3 dragLeft = hipsOnGround + groundBehind * (0.32f * height) - right * (0.1f * height);
+        Vector3 dragRight = hipsOnGround + groundBehind * (0.36f * height) + right * (0.1f * height);
+        Vector3 topLeft = Local(-0.1f, 0.3f, -0.32f);
+        Vector3 topRight = Local(0.1f, 0.28f, -0.36f);
+        Vector3 leftFoot, rightFoot;
+        if (!contact)
+        {
+            leftFoot = diveLeft;
+            rightFoot = diveRight;
+        }
+        else if (t < hangSeconds)
+        {
+            leftFoot = Vector3.Lerp(diveLeft, dragLeft, hang);
+            rightFoot = Vector3.Lerp(diveRight, dragRight, hang);
+        }
+        else
+        {
+            leftFoot = Vector3.Lerp(dragLeft, topLeft, fall);
+            rightFoot = Vector3.Lerp(dragRight, topRight, fall);
+        }
+
+        float spineBend = contact ? Mathf.Lerp(10f, 20f, hang) : 10f;
+        float headUp = contact ? Mathf.Lerp(45f, 15f, fall) : 45f;
+        cbPose.ApplyPose(weight, spineBend, headUp, 30f * -side, leftFoot, rightFoot, leftHand, rightHand, 0.7f);
+        if (cbPose.HasChestOffset)
+        {
+            cbChestLocal = Quaternion.Inverse(transform.rotation) * cbPose.ChestOffset;
+        }
+        if (cbAnimator != null && contact)
+        {
+            cbAnimator.speed = Mathf.MoveTowards(cbAnimator.speed, 0f, 4f * Time.deltaTime);
+        }
+
+        // --- Runner: stumbling while he still runs (his run keeps going, slowing), then frozen as he falls;
+        // waist bent, ball tucked, right arm out to break the fall; legs buckled in the stumble, straight back
+        // behind him once he's down.
+        if (contact && runnerPose != null)
+        {
+            if (runnerAnimator != null)
+            {
+                float wantSpeed = t < hangSeconds ? Mathf.Lerp(runnerAnimatorSpeed, 0.35f * runnerAnimatorSpeed, hang) : 0f;
+                runnerAnimator.speed = Mathf.MoveTowards(runnerAnimator.speed, wantSpeed, 3f * Time.deltaTime);
+            }
+            float runnerWeight = Ease(t / 0.15f);
+            float legWeight = t < hangSeconds ? 0.3f * hang : Mathf.Lerp(0.3f, 1f, fall);
+            float legBend = t < hangSeconds ? 0.5f * hang : Mathf.Lerp(0.5f, 0.1f, fall);
+            float brace = t < hangSeconds ? 0f : fall;
+            runnerPose.ApplyPose(runnerWeight, Mathf.Lerp(0f, 15f, hang) * (1f - fall), legWeight, legBend, 1f, brace, height);
+        }
+    }
+}

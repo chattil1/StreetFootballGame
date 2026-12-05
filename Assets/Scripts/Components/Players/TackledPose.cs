@@ -1,91 +1,66 @@
 using UnityEngine;
 
 /// <summary>
-/// The receiver's body as he's dragged down (added by the CB when he wraps him up), posed in code over his frozen
-/// animation:
-///  - His knees buckle: the shins fold back under / behind him as he goes down, so he crumples rather than
-///    falling like a plank, and he ends up on the turf with his knees bent and feet behind him.
-///  - He bends a little at the waist (where he's being held).
-///  - His free (right) arm comes down from the catch and reaches out ahead to break his fall; the left arm (the
-///    ball is in his left hand) tucks the ball in to his chest.
-/// Everything blends in over a fraction of a second and is relative to his own body and height.
+/// Poses the tackled runner's body in code, over his (slowing, then frozen) animation; ChaseDownTackle calls
+/// ApplyPose each frame:
+///  - waist bend (where he's being held),
+///  - legs: from his own stride, buckling (knees bent, shins folding back), to straight back behind him on the turf,
+///  - left arm tucking the ball into his chest, right arm reaching out ahead to break his fall.
 /// </summary>
 public class TackledPose : MonoBehaviour
 {
-    [Tooltip("Seconds for the pose to blend in from the moment he's wrapped up.")]
-    public float blendInSeconds = 0.25f;
-    [Tooltip("Seconds for his knees to fully buckle.")]
-    public float kneeBuckleSeconds = 0.4f;
-    [Tooltip("How far his feet fold back behind his hips (fraction of his height): more = knees bent further.")]
-    public float feetBehind = 0.3f;
-    [Tooltip("How far his feet come up towards his hips (fraction of his height).")]
-    public float feetUp = 0.18f;
-    [Tooltip("How far (degrees) he bends at the waist.")]
-    public float waistBendDegrees = 20f;
-
-    float height;
-    float startTime = -1f;
     Animator animator;
     Transform[] spine;
     Transform leftUpperLeg, leftLowerLeg, leftFoot, rightUpperLeg, rightLowerLeg, rightFoot;
     Transform leftUpperArm, leftLowerArm, leftHand, rightUpperArm, rightLowerArm, rightHand;
     float nextBoneSearch;
 
-    public void Begin(float playerHeight, Vector3 fallDirection)
+    /// <param name="legWeight">How much the legs follow the pose rather than his own stride (0..1).</param>
+    /// <param name="legBend">0 = legs straight along his body, 1 = knees fully buckled (shins folded back).</param>
+    /// <param name="tuck">Left arm tucking the ball in (0..1).</param>
+    /// <param name="brace">Right arm reaching out ahead to break the fall (0..1).</param>
+    public void ApplyPose(float weight, float waistBendDegrees, float legWeight, float legBend, float tuck, float brace, float height)
     {
-        height = playerHeight;
-        startTime = Time.time;
-    }
-
-    void LateUpdate()
-    {
-        if (startTime < 0f || !FindBones())
+        if (!FindBones())
         {
             return;
         }
-        float t = Time.time - startTime;
-        float weight = Mathf.SmoothStep(0f, 1f, t / Mathf.Max(0.01f, blendInSeconds));
-        float buckle = Mathf.SmoothStep(0f, 1f, t / Mathf.Max(0.01f, kneeBuckleSeconds));
         Vector3 right = transform.right, up = transform.up, forward = transform.forward;
 
-        // Waist bend.
         float perBone = waistBendDegrees * weight / Mathf.Max(1, spine.Length);
         foreach (Transform bone in spine)
         {
             bone.rotation = Quaternion.AngleAxis(perBone, right) * bone.rotation;
         }
 
-        // Knees buckle: feet fold back and up behind the hips, knees pointing forward / down.
-        PoseLeg(leftUpperLeg, leftLowerLeg, leftFoot, -1f, buckle, weight, right, up, forward);
-        PoseLeg(rightUpperLeg, rightLowerLeg, rightFoot, 1f, buckle * 0.85f, weight, right, up, forward);
+        PoseLeg(leftUpperLeg, leftLowerLeg, leftFoot, -1f, legBend, weight * legWeight, height, right, up, forward);
+        PoseLeg(rightUpperLeg, rightLowerLeg, rightFoot, 1f, legBend * 0.8f, weight * legWeight, height, right, up, forward);
 
-        // Arms: right reaches out ahead to break the fall, left tucks the ball in.
-        if (rightUpperArm != null && leftUpperArm != null)
+        if (rightUpperArm != null && leftUpperArm != null && rightLowerArm != null && leftLowerArm != null && rightHand != null && leftHand != null)
         {
             float armLength = Vector3.Distance(rightUpperArm.position, rightLowerArm.position) + Vector3.Distance(rightLowerArm.position, rightHand.position);
-            Vector3 reach = rightUpperArm.position + (forward * 0.85f - up * 0.35f + right * 0.15f) * armLength;
+            Vector3 reach = rightUpperArm.position + (forward * 0.85f + up * 0.2f + right * 0.15f) * armLength;
             ManCoverageCB.SolveArm(rightUpperArm, rightLowerArm, rightHand, reach,
-                rightUpperArm.position + (right * 0.6f - up * 0.6f - forward * 0.2f) * armLength, weight);
-            Vector3 tuck = leftUpperArm.position + (forward * 0.35f - up * 0.5f + right * 0.3f) * armLength;
-            ManCoverageCB.SolveArm(leftUpperArm, leftLowerArm, leftHand, tuck,
-                leftUpperArm.position + (-right * 0.5f - up * 0.8f - forward * 0.3f) * armLength, weight);
+                rightUpperArm.position + (right * 0.6f - up * 0.6f - forward * 0.2f) * armLength, weight * brace);
+            Vector3 tuckSpot = leftUpperArm.position + (forward * 0.35f - up * 0.5f + right * 0.3f) * armLength;
+            ManCoverageCB.SolveArm(leftUpperArm, leftLowerArm, leftHand, tuckSpot,
+                leftUpperArm.position + (-right * 0.5f - up * 0.8f - forward * 0.3f) * armLength, weight * tuck);
         }
     }
 
-    void PoseLeg(Transform upper, Transform lower, Transform foot, float side, float buckle, float weight, Vector3 right, Vector3 up, Vector3 forward)
+    void PoseLeg(Transform upper, Transform lower, Transform foot, float side, float bend, float weight, float height,
+        Vector3 right, Vector3 up, Vector3 forward)
     {
-        if (upper == null || lower == null || foot == null)
+        if (upper == null || lower == null || foot == null || weight < 0.001f)
         {
             return;
         }
         float legLength = Vector3.Distance(upper.position, lower.position) + Vector3.Distance(lower.position, foot.position);
-        // Straight down under the hip, folding to behind and above the floor of the stance as the knees go.
         Vector3 straight = upper.position - up * (0.98f * legLength) + right * (side * 0.03f * height);
-        Vector3 folded = upper.position - up * (0.98f * legLength - feetUp * height) - forward * (feetBehind * height)
+        Vector3 folded = upper.position - up * (0.98f * legLength - 0.18f * height) - forward * (0.3f * height)
                          + right * (side * 0.04f * height);
-        Vector3 target = Vector3.Lerp(straight, folded, buckle);
         Vector3 kneeHint = upper.position + (forward * 1f - up * 0.5f) * legLength;
-        ManCoverageCB.SolveArm(upper, lower, foot, target, kneeHint, weight);
+        ManCoverageCB.SolveArm(upper, lower, foot, Vector3.Lerp(straight, folded, bend), kneeHint, weight);
     }
 
     bool FindBones()

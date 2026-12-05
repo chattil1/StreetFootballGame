@@ -2006,6 +2006,30 @@ public class WR : MonoBehaviour
         enabled = false;
     }
 
+    /// <summary>
+    /// A chase-down tackle takes him over (ChaseDownTackle moves his body and poses his limbs): his controls stop,
+    /// the ball goes down with his left hand, and his body is moved directly (kinematic) from here on.
+    /// </summary>
+    public void BeginScriptedTackle()
+    {
+        if (IsTackled)
+        {
+            return;
+        }
+        IsTackled = true;
+        if (caughtFootball != null && leftHand != null)
+        {
+            caughtFootball.transform.SetParent(leftHand, true);
+        }
+        Rigidbody wrBody = GetComponent<Rigidbody>();
+        if (wrBody != null)
+        {
+            wrBody.isKinematic = true;
+            wrBody.interpolation = RigidbodyInterpolation.Interpolate;
+        }
+        enabled = false;
+    }
+
     private SkinnedMeshRenderer builtCharacterRenderer;
 
     /// <summary>

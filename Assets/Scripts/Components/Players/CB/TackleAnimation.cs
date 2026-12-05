@@ -1,62 +1,12 @@
 using UnityEngine;
 
 /// <summary>
-/// A tackle, animated in code over whatever the Animator is playing (like the WR's procedural run arm swing).
-/// ManCoverageCB adds it to the CB and calls Pose() from its LateUpdate once he makes the hit.
-///
-/// A chase-down tackle (ManCoverageCB lays his whole body out in a dive; this poses the limbs on top):
-///  1. Dive: chest bent a little further into the receiver, head up and across the front of him (to the side he's
-///     running towards), arms reaching for the near side of his hips, then wrapping around them with the hands
-///     locked on the far side and the elbows squeezed in; legs trailing out behind (push-off leg nearly straight,
-///     the other knee bent).
-///  2. On the ground (once they've stopped sliding): both knees bent with the feet behind, arms still wrapped.
-///
-/// Legs and arms are two-bone IK (hip-knee-ankle, shoulder-elbow-wrist) aimed at targets in the CB's own frame
-/// (so they go down with him); the spine, neck and head are turned on top of the animated pose. Everything is
-/// relative to the player's height, so it fits any size.
+/// Poses the tackler's body in code, over whatever his Animator plays: ChaseDownTackle works out where his feet and
+/// hands go each frame and calls ApplyPose. Legs and arms are two-bone IK (hip-knee-ankle, shoulder-elbow-wrist,
+/// knees bending forward, elbows out and down); the spine bends and the head turns on top of the animated pose.
 /// </summary>
 public class TackleAnimation : MonoBehaviour
 {
-    [Header("Timing")]
-    [Tooltip("Seconds to blend from his run into the tackle.")]
-    public float blendInSeconds = 0.08f;
-    [Tooltip("Seconds to blend from the drive into the on-the-ground pose once they've settled.")]
-    public float groundBlendSeconds = 0.35f;
-
-    [Header("Chest and head")]
-    [Tooltip("How far (degrees) he bends forward at the waist and chest into the receiver. Held from the hit to the ground: his chest is locked against the receiver when he wraps him up, so changing the bend afterwards would pull it away (or push it into him).")]
-    public float strikeBendDegrees = 15f;
-    [Tooltip("How far (degrees) his head turns across the receiver's body (to the side he's running towards).")]
-    public float headAcrossDegrees = 30f;
-    [Tooltip("How far (degrees) he keeps his head up against the forward bend (eyes up, not down).")]
-    public float headUpDegrees = 40f;
-
-    [Header("Legs (fractions of his height)")]
-    [Tooltip("How far his hips sink at the hit (knees bend to match). Held to the ground, like the bend, so his chest stays on the receiver.")]
-    public float strikeHipDrop = 0f;
-    [Tooltip("How far behind him (along his laid-out body) the push-off leg trails, straight, in the dive.")]
-    public float diveTrailFoot = 0.4f;
-    [Tooltip("How far behind him the other leg trails, knee bent, in the dive.")]
-    public float diveTuckFoot = 0.25f;
-    [Tooltip("Half the width between his feet.")]
-    public float stanceHalfWidth = 0.11f;
-
-    [Header("Arms")]
-    [Tooltip("How tightly the elbows squeeze in to his sides as he wraps (0 = out wide, 1 = tight).")]
-    [Range(0f, 1f)] public float elbowSqueeze = 0.6f;
-
-    // Set by Begin
-    Transform receiver;
-    Vector3 strikeLeftLocal, strikeRightLocal, wrapLeftLocal, wrapRightLocal; // hand targets in the receiver's space
-    float wrapSeconds;
-    int headSide;       // +1 = his right, -1 = his left
-    float height;       // player height (world units)
-    float startTime = -1f;
-    bool grounded;
-    float groundTime;
-    Rigidbody body;
-
-    // Bones
     Animator animator;
     Transform hips, head, neck;
     Transform[] spine;
@@ -69,97 +19,42 @@ public class TackleAnimation : MonoBehaviour
     public Vector3 ChestOffset { get; private set; }
     public bool HasChestOffset { get; private set; }
 
-    /// <summary>Starts the tackle. Hand targets are in the receiver's local space so they move (and fall) with him.</summary>
-    public void Begin(Transform receiverTransform, Vector3 strikeLeft, Vector3 strikeRight, Vector3 wrapLeft, Vector3 wrapRight,
-        float wrapTime, int headSideSign, float playerHeight)
+    /// <summary>
+    /// Poses him for this frame (call from LateUpdate). Feet and hands are world positions; spine bend and head
+    /// angles are degrees (head across: + turns to his right); elbow squeeze 0 = out wide, 1 = tight to his sides.
+    /// </summary>
+    public void ApplyPose(float weight, float spineBendDegrees, float headUpDegrees, float headAcrossDegrees,
+        Vector3 leftFootTarget, Vector3 rightFootTarget, Vector3 leftHandTarget, Vector3 rightHandTarget, float elbowSqueeze)
     {
-        receiver = receiverTransform;
-        strikeLeftLocal = strikeLeft;
-        strikeRightLocal = strikeRight;
-        wrapLeftLocal = wrapLeft;
-        wrapRightLocal = wrapRight;
-        wrapSeconds = Mathf.Max(0.02f, wrapTime);
-        headSide = headSideSign >= 0 ? 1 : -1;
-        height = playerHeight;
-        startTime = Time.time;
-        grounded = false;
-        body = GetComponent<Rigidbody>();
-        FindBones();
-        if (chest != null)
-        {
-            ChestOffset = chest.position - transform.position;
-            HasChestOffset = true;
-        }
-    }
-
-    public bool Active => startTime >= 0f;
-
-    /// <summary>Poses him for this frame. Call from LateUpdate (after the Animator).</summary>
-    public void Pose()
-    {
-        if (!Active || !FindBones())
+        if (!FindBones())
         {
             return;
         }
-        float t = Time.time - startTime;
-        float weight = Mathf.SmoothStep(0f, 1f, t / Mathf.Max(0.01f, blendInSeconds));
-
-        // Settled on the ground: hardly moving, a little after the wrap.
-        if (!grounded && t > wrapSeconds + 0.3f && (body == null || body.velocity.magnitude < 0.6f * height || t > wrapSeconds + 2f))
-        {
-            grounded = true;
-            groundTime = Time.time;
-        }
-        float toGround = grounded ? Mathf.SmoothStep(0f, 1f, (Time.time - groundTime) / Mathf.Max(0.05f, groundBlendSeconds)) : 0f;
-
         Vector3 right = transform.right, up = transform.up, forward = transform.forward;
 
-        // 1. Hips sink (the legs bend to keep the feet where they're put below). Only the legs, head and arms
-        //    change after the wrap: the hips and chest hold the pose they had when his chest met the receiver.
-        hips.position -= up * (strikeHipDrop * height * weight);
-
-        // 2. Chest bends forward into him, spread over the spine bones.
-        float bend = strikeBendDegrees * weight;
-        float perBone = bend / Mathf.Max(1, spine.Length);
+        float perBone = spineBendDegrees * weight / Mathf.Max(1, spine.Length);
         foreach (Transform bone in spine)
         {
             bone.rotation = Quaternion.AngleAxis(perBone, right) * bone.rotation;
         }
-
-        // 3. Head up and across his body.
         Transform headBone = neck != null ? neck : head;
         if (headBone != null)
         {
-            headBone.rotation = Quaternion.AngleAxis(headAcrossDegrees * headSide * weight, up)
+            headBone.rotation = Quaternion.AngleAxis(headAcrossDegrees * weight, up)
                                 * Quaternion.AngleAxis(-headUpDegrees * weight, right) * headBone.rotation;
         }
 
-        // 4. Legs: in the dive, trailing out behind his laid-out body - the push-off leg (far from his head side)
-        //    nearly straight, the other knee bent; once down, both knees bent with the feet behind.
-        bool rightIsNear = headSide > 0;
-        Vector3 nearDive = new Vector3(stanceHalfWidth, 0.3f, -diveTuckFoot);
-        Vector3 farDive = new Vector3(stanceHalfWidth, 0.2f, -diveTrailFoot);
-        Vector3 ground = new Vector3(stanceHalfWidth, 0.14f, -0.38f);
-        Vector3 near = Vector3.Lerp(nearDive, ground, toGround);
-        Vector3 far = Vector3.Lerp(farDive, ground, toGround);
-        Vector3 rightFootLocal = rightIsNear ? near : far;
-        Vector3 leftFootLocal = rightIsNear ? far : near;
-        leftFootLocal.x = -leftFootLocal.x;
-        PoseLeg(leftUpperLeg, leftLowerLeg, leftFoot, leftFootLocal, weight, right, up, forward);
-        PoseLeg(rightUpperLeg, rightLowerLeg, rightFoot, rightFootLocal, weight, right, up, forward);
+        PoseLeg(leftUpperLeg, leftLowerLeg, leftFoot, leftFootTarget, weight, up, forward);
+        PoseLeg(rightUpperLeg, rightLowerLeg, rightFoot, rightFootTarget, weight, up, forward);
 
-        // 5. Arms: hands shoot under his arms, then lock around his back; elbows tight to the sides.
-        if (receiver != null && leftUpperArm != null && rightUpperArm != null)
+        if (leftUpperArm != null && rightUpperArm != null && leftLowerArm != null && rightLowerArm != null && leftHand != null && rightHand != null)
         {
-            float wrap = Mathf.SmoothStep(0f, 1f, (t - 0.3f * wrapSeconds) / Mathf.Max(0.02f, 0.7f * wrapSeconds));
-            Vector3 leftTarget = Vector3.Lerp(receiver.TransformPoint(strikeLeftLocal), receiver.TransformPoint(wrapLeftLocal), wrap);
-            Vector3 rightTarget = Vector3.Lerp(receiver.TransformPoint(strikeRightLocal), receiver.TransformPoint(wrapRightLocal), wrap);
             float armLength = Vector3.Distance(leftUpperArm.position, leftLowerArm.position) + Vector3.Distance(leftLowerArm.position, leftHand.position);
-            float outward = Mathf.Lerp(1f, 1f - 0.6f * elbowSqueeze, wrap);
-            Vector3 elbowsDown = -up * (0.6f + 0.6f * elbowSqueeze * wrap);
-            ManCoverageCB.SolveArm(leftUpperArm, leftLowerArm, leftHand, leftTarget,
+            float outward = 1f - 0.6f * elbowSqueeze;
+            Vector3 elbowsDown = -up * (0.6f + 0.6f * elbowSqueeze);
+            ManCoverageCB.SolveArm(leftUpperArm, leftLowerArm, leftHand, leftHandTarget,
                 leftUpperArm.position + (-right * outward + elbowsDown - forward * 0.3f) * armLength, weight);
-            ManCoverageCB.SolveArm(rightUpperArm, rightLowerArm, rightHand, rightTarget,
+            ManCoverageCB.SolveArm(rightUpperArm, rightLowerArm, rightHand, rightHandTarget,
                 rightUpperArm.position + (right * outward + elbowsDown - forward * 0.3f) * armLength, weight);
         }
 
@@ -170,14 +65,12 @@ public class TackleAnimation : MonoBehaviour
         }
     }
 
-    /// <summary>Foot to a spot in his own frame (fractions of his height from his pivot), knee bending forward.</summary>
-    void PoseLeg(Transform upper, Transform lower, Transform foot, Vector3 footLocal, float weight, Vector3 right, Vector3 up, Vector3 forward)
+    void PoseLeg(Transform upper, Transform lower, Transform foot, Vector3 target, float weight, Vector3 up, Vector3 forward)
     {
         if (upper == null || lower == null || foot == null)
         {
             return;
         }
-        Vector3 target = transform.position + (right * footLocal.x + up * footLocal.y + forward * footLocal.z) * height;
         float legLength = Vector3.Distance(upper.position, lower.position) + Vector3.Distance(lower.position, foot.position);
         Vector3 kneeHint = upper.position + (forward * 1f - up * 0.3f) * legLength;
         ManCoverageCB.SolveArm(upper, lower, foot, target, kneeHint, weight);
