@@ -26,6 +26,8 @@ public class ChaseDownTackle : MonoBehaviour
     public float minDiveSeconds = 0.08f;
     [Tooltip("How fast he flies in the dive (meters per second, real size), closing on the runner.")]
     public float diveSpeedMetersPerSecond = 7f;
+    [Tooltip("How far through the dive the hit lands on the runner (his arms and shoulder reach him before his chest does): from here the runner is going down while the tackler finishes the dive onto him.")]
+    [Range(0.2f, 1f)] public float impactAtDiveFraction = 0.5f;
     public float hangSeconds = 0.1f;
     public float fallSeconds = 0.4f;
     public float slideSeconds = 0.45f;
@@ -55,9 +57,9 @@ public class ChaseDownTackle : MonoBehaviour
     [Tooltip("How quickly the runner goes over at the hit (1 = steady fall, 3 = most of the way over while the tackler is still in the air, then easing onto the turf).")]
     [Range(1f, 6f)] public float fallSharpness = 4f;
     [Tooltip("The timings above (Hang Seconds, Fall Seconds, Fall Sharpness) are for a receiver at full speed going the way he's hit: his momentum carries him a step before he goes down. The slower he's going that way, the sooner and faster he drops; standing still he goes down at once:")]
-    public float standingHangSeconds = 0.03f;
+    public float standingHangSeconds = 0f;
     [Range(1f, 8f)] public float standingFallSharpness = 6f;
-    public float standingFallSeconds = 0.32f;
+    public float standingFallSeconds = 0.28f;
 
     // Set by Begin
     Rigidbody cbBody, runnerBody;
@@ -72,6 +74,8 @@ public class ChaseDownTackle : MonoBehaviour
     Vector3 diveStartPivot;
     float diveDuration = 0.22f;     // this dive's length: the time to actually reach him
     float diveGapMeters;
+    Quaternion diveStartYaw = Quaternion.identity;
+    float diveEndTime;
     Quaternion diveStartRotation;
     Quaternion contactYaw;          // CB yaw at contact
     Vector3 runDirection = Vector3.forward;
@@ -213,9 +217,12 @@ public class ChaseDownTackle : MonoBehaviour
         Vector3 pivot = Vector3.Lerp(diveStartPivot, pivotThen, ease) + Vector3.up * (Mathf.Sin(Mathf.PI * u) * diveHop * height);
         Place(cbBody, pivot, rotation);
 
-        if (remaining <= 0f)
+        if (u >= impactAtDiveFraction || remaining <= 0f)
         {
-            // Contact: the runner is ours now.
+            // Impact: his reaching arms and shoulder land while he's still flying the last bit of the dive, so the
+            // runner is hit (and starts going down) from here; the tackler finishes his dive onto him.
+            diveStartYaw = startYaw;
+            diveEndTime = startTime + diveDuration;
             contact = true;
             contactTime = Time.time;
             contactYaw = yaw;
@@ -282,6 +289,18 @@ public class ChaseDownTackle : MonoBehaviour
         // Lying, his body's centre line sits his half-thickness above the turf (not through it).
         Vector3 runnerPivot = runnerStartPivot + runDirection * distance + Vector3.up * (Mathf.Sin(pitch * Mathf.Deg2Rad) * 0.1f * height);
         Place(runnerBody, runnerPivot, runnerRotation);
+
+        // CB, still finishing his dive: flying on to the spot on the runner's back (which is now moving with the
+        // runner as he goes down).
+        if (Time.time < diveEndTime)
+        {
+            float du = Mathf.Clamp01((Time.time - startTime) / Mathf.Max(0.02f, diveDuration));
+            float de = 1f - (1f - du) * (1f - du);
+            Vector3 target = ContactPoint(runnerPivot, fallFrame, firstGrabHeight * height) - CbRotation(contactYaw, diveLayoutDegrees) * cbChestLocal;
+            Place(cbBody, Vector3.Lerp(diveStartPivot, target, de), CbRotation(Quaternion.Slerp(diveStartYaw, contactYaw, de), diveLayoutDegrees * de));
+            return;
+        }
+        t = Time.time - diveEndTime; // the tackler's own hang / ride-down timing starts once he's landed on him
 
         // CB: chest slides from the upper back to the waist, body swinging down (knees dragging), then riding him
         // down to lie across his back.
