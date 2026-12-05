@@ -35,13 +35,12 @@ public class TackleAnimation : MonoBehaviour
         float perBone = spineBendDegrees * weight / Mathf.Max(1, spine.Length);
         foreach (Transform bone in spine)
         {
-            bone.rotation = Quaternion.AngleAxis(perBone, right) * bone.rotation;
+            Turn(bone, Quaternion.AngleAxis(perBone, right));
         }
         Transform headBone = neck != null ? neck : head;
         if (headBone != null)
         {
-            headBone.rotation = Quaternion.AngleAxis(headAcrossDegrees * weight, up)
-                                * Quaternion.AngleAxis(-headUpDegrees * weight, right) * headBone.rotation;
+            Turn(headBone, Quaternion.AngleAxis(headAcrossDegrees * weight, up) * Quaternion.AngleAxis(-headUpDegrees * weight, right));
         }
 
         PoseLeg(leftUpperLeg, leftLowerLeg, leftFoot, leftFootTarget, weight, up, forward);
@@ -74,6 +73,23 @@ public class TackleAnimation : MonoBehaviour
         float legLength = Vector3.Distance(upper.position, lower.position) + Vector3.Distance(lower.position, foot.position);
         Vector3 kneeHint = upper.position + (forward * 1f - up * 0.3f) * legLength;
         ManCoverageCB.SolveArm(upper, lower, foot, target, kneeHint, weight);
+    }
+
+    // Additive turns on top of the animation (spine bend, head). With his Animator stopped (speed 0) the bones
+    // may not be re-posed each frame, so a turn re-applied every frame would pile up and keep spinning him (the
+    // "owl neck"). Each turn is therefore undone before it's re-applied, when the animation didn't reset it.
+    readonly System.Collections.Generic.Dictionary<Transform, (Quaternion before, Quaternion after)> turned =
+        new System.Collections.Generic.Dictionary<Transform, (Quaternion before, Quaternion after)>();
+
+    void Turn(Transform bone, Quaternion worldTurn)
+    {
+        if (turned.TryGetValue(bone, out var last) && Quaternion.Angle(bone.localRotation, last.after) < 0.01f)
+        {
+            bone.localRotation = last.before;
+        }
+        Quaternion before = bone.localRotation;
+        bone.rotation = worldTurn * bone.rotation;
+        turned[bone] = (before, bone.localRotation);
     }
 
     bool FindBones()

@@ -190,6 +190,10 @@ public class ManCoverageCB : MonoBehaviour
                 }
             }
         }
+        foreach (MeshRenderer helper in copy.GetComponentsInChildren<MeshRenderer>(true))
+        {
+            helper.enabled = false; // the WR's catch-helper boxes (his body is a skinned mesh)
+        }
         ManCoverageCB cb = copy.AddComponent<ManCoverageCB>();
         cb.coveredReceiver = receiver.GetComponent<WR>();
         copy.transform.SetParent(null, true);

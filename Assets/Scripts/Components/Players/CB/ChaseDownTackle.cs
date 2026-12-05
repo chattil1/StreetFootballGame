@@ -28,8 +28,8 @@ public class ChaseDownTackle : MonoBehaviour
     [Header("Tackler")]
     [Tooltip("How flat he lays out in the dive (degrees from upright).")]
     public float diveLayoutDegrees = 70f;
-    [Tooltip("How upright he swings down to while hanging on the runner's waist, knees dragging (degrees from upright).")]
-    public float hangLeanDegrees = 30f;
+    [Tooltip("How far he's laid over while hanging on the runner's waist, low behind him with his knees dragging on the turf (degrees from upright).")]
+    public float hangLeanDegrees = 55f;
     [Tooltip("How flat he ends up lying across the runner's back (degrees from upright).")]
     public float onTopLeanDegrees = 82f;
     [Tooltip("Where he first grabs the runner (fraction of the runner's height: ~0.72 = shoulders / upper back).")]
