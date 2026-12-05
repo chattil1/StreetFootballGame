@@ -2027,6 +2027,18 @@ public class WR : MonoBehaviour
             wrBody.isKinematic = true;
             wrBody.interpolation = RigidbodyInterpolation.Interpolate;
         }
+        // The catch-helper cubes on his hands show as white boxes once his arms are posed for the fall.
+        foreach (Transform part in GetComponentsInChildren<Transform>(true))
+        {
+            if (part.CompareTag("Hand") || part.CompareTag("Cube"))
+            {
+                MeshRenderer helper = part.GetComponent<MeshRenderer>();
+                if (helper != null)
+                {
+                    helper.enabled = false;
+                }
+            }
+        }
         enabled = false;
     }
 

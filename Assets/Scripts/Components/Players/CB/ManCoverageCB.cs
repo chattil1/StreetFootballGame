@@ -183,6 +183,11 @@ public class ManCoverageCB : MonoBehaviour
             if (part.CompareTag("Hand") || part.CompareTag("Cube"))
             {
                 part.tag = "Untagged";
+                MeshRenderer helper = part.GetComponent<MeshRenderer>();
+                if (helper != null)
+                {
+                    helper.enabled = false; // (the WR's catch-helper cubes: not part of the CB's body)
+                }
             }
         }
         ManCoverageCB cb = copy.AddComponent<ManCoverageCB>();

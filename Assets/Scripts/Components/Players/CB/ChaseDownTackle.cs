@@ -59,7 +59,9 @@ public class ChaseDownTackle : MonoBehaviour
     Vector3 runDirection = Vector3.forward;
     float runSpeed;
     Vector3 runnerStartPivot;
-    Quaternion runnerYaw;
+    Quaternion runnerYaw;             // the frame he falls in: facing the way he falls (away from the tackler)
+    Quaternion runnerStartRotation;   // his own facing at the contact (kept: he may fall forward, sideways or back)
+    Vector3 fallDirection = Vector3.forward;
     Vector3 cbChestLocal;           // CB sternum relative to his pivot, in his own frame (from the posed skeleton)
     float runnerAnimatorSpeed = 1f, cbAnimatorSpeed = 1f;
 
@@ -145,7 +147,10 @@ public class ChaseDownTackle : MonoBehaviour
         // The runner is still running (under the player's control): aim at where he'll be at the contact.
         Vector3 runnerVelocity = Vector3.ProjectOnPlane(runnerBody.velocity, Vector3.up);
         Vector3 runnerThen = runnerBody.position + runnerVelocity * remaining;
-        Quaternion runnerYawNow = Quaternion.LookRotation(Vector3.ProjectOnPlane(runner.transform.forward, Vector3.up).normalized, Vector3.up);
+        // The side of him facing the tackler (his back on a chase-down; his front if he's turned to face him).
+        Vector3 across = Vector3.ProjectOnPlane(runnerThen - diveStartPivot, Vector3.up);
+        Quaternion runnerYawNow = across.sqrMagnitude > 1e-4f ? Quaternion.LookRotation(across.normalized, Vector3.up)
+            : Quaternion.LookRotation(Vector3.ProjectOnPlane(runner.transform.forward, Vector3.up).normalized, Vector3.up);
         Vector3 contactThen = ContactPoint(runnerThen, runnerYawNow, firstGrabHeight * height);
 
         Vector3 toContact = Vector3.ProjectOnPlane(contactThen - diveStartPivot, Vector3.up);
@@ -165,7 +170,18 @@ public class ChaseDownTackle : MonoBehaviour
             contactYaw = yaw;
             runSpeed = runnerVelocity.magnitude;
             runDirection = runSpeed > 0.2f * height ? runnerVelocity / runSpeed : Vector3.ProjectOnPlane(runner.transform.forward, Vector3.up).normalized;
-            runnerYaw = Quaternion.LookRotation(runDirection, Vector3.up);
+            // He goes down away from the tackler (driven the way the tackler was flying), not necessarily the way
+            // he's facing: a receiver who's stopped to catch facing the QB falls backwards / to the side.
+            Vector3 drive = Vector3.ProjectOnPlane(runnerBody.position - cbBody.position, Vector3.up);
+            drive = drive.sqrMagnitude > 1e-4f ? drive.normalized : runDirection;
+            float running = Mathf.Clamp01(runSpeed / (2f * height));
+            fallDirection = Vector3.Slerp(drive, runDirection, 0.5f * running).normalized;
+            if (Vector3.Dot(runDirection, fallDirection) < 0f || runSpeed < 0.2f * height)
+            {
+                runDirection = fallDirection; // whatever speed he has left carries him the way he falls
+            }
+            runnerYaw = Quaternion.LookRotation(fallDirection, Vector3.up);
+            runnerStartRotation = runnerBody.rotation;
             runnerStartPivot = runnerBody.position;
             runner.BeginScriptedTackle();
             runnerAnimatorSpeed = runnerAnimator != null ? runnerAnimator.speed : 1f;
@@ -199,7 +215,10 @@ public class ChaseDownTackle : MonoBehaviour
         {
             pitch = 90f;
         }
-        Quaternion runnerRotation = runnerYaw * Quaternion.AngleAxis(pitch, Vector3.right);
+        // Tipped over towards the fall direction (about the horizontal axis across it), from his own facing.
+        Quaternion tip = Quaternion.AngleAxis(pitch, Vector3.Cross(Vector3.up, fallDirection));
+        Quaternion runnerRotation = tip * runnerStartRotation;
+        Quaternion fallFrame = tip * runnerYaw;   // same tip, in the frame facing the fall: where the CB holds on
         // Lying, his body's centre line sits his half-thickness above the turf (not through it).
         Vector3 runnerPivot = runnerStartPivot + runDirection * distance + Vector3.up * (Mathf.Sin(pitch * Mathf.Deg2Rad) * 0.1f * height);
         runnerBody.MovePosition(runnerPivot);
@@ -209,7 +228,7 @@ public class ChaseDownTackle : MonoBehaviour
         // down to lie across his back.
         float slide = Ease(t / Mathf.Max(0.02f, hangSeconds));
         float grab = Mathf.Lerp(firstGrabHeight, waistHeight, slide) * height;
-        Vector3 contactPoint = ContactPoint(runnerPivot, runnerRotation, grab);
+        Vector3 contactPoint = ContactPoint(runnerPivot, fallFrame, grab);
         float lean;
         if (t < hangSeconds)
         {
@@ -220,7 +239,7 @@ public class ChaseDownTackle : MonoBehaviour
             lean = Mathf.Lerp(hangLeanDegrees, onTopLeanDegrees, Ease((t - hangSeconds) / Mathf.Max(0.02f, fallSeconds)));
         }
         // He comes round behind the runner, a little to the side he came from.
-        Vector3 behind = Quaternion.AngleAxis(-side * 25f, Vector3.up) * runDirection;
+        Vector3 behind = Quaternion.AngleAxis(-side * 25f, Vector3.up) * fallDirection;
         Quaternion yaw = Quaternion.Slerp(contactYaw, Quaternion.LookRotation(behind, Vector3.up), slide);
         Quaternion rotation = CbRotation(yaw, lean);
         Vector3 pivot = contactPoint - rotation * cbChestLocal;
@@ -257,8 +276,22 @@ public class ChaseDownTackle : MonoBehaviour
         Vector3 lockedLeft = new Vector3(-0.06f * height, h, 0.09f * height);
         Vector3 lockedRight = new Vector3(0.06f * height, h, 0.09f * height);
         float wrapped = contact ? Ease(t / 0.15f) : Ease((diveU - 0.7f) / 0.3f) * 0.4f;
-        Vector3 leftHand = runnerTransform.position + runnerTransform.rotation * Vector3.Lerp(reachLeft, lockedLeft, wrapped);
-        Vector3 rightHand = runnerTransform.position + runnerTransform.rotation * Vector3.Lerp(reachRight, lockedRight, wrapped);
+        // (In the frame facing the way he'll fall - i.e. from the tackler's side - tipped over with him.)
+        Quaternion holdFrame = runnerTransform.rotation;
+        if (contact)
+        {
+            holdFrame = runnerTransform.rotation * Quaternion.Inverse(runnerStartRotation) * runnerYaw;
+        }
+        else
+        {
+            Vector3 toRunner = Vector3.ProjectOnPlane(runnerTransform.position - transform.position, Vector3.up);
+            if (toRunner.sqrMagnitude > 1e-4f)
+            {
+                holdFrame = Quaternion.LookRotation(toRunner.normalized, Vector3.up);
+            }
+        }
+        Vector3 leftHand = runnerTransform.position + holdFrame * Vector3.Lerp(reachLeft, lockedLeft, wrapped);
+        Vector3 rightHand = runnerTransform.position + holdFrame * Vector3.Lerp(reachRight, lockedRight, wrapped);
 
         // --- CB legs: trailing in the dive; knees dragging on the turf while hanging on; on top, knees bent with
         // the feet up in the air.
@@ -316,7 +349,7 @@ public class ChaseDownTackle : MonoBehaviour
             float legWeight = t < hangSeconds ? 0.3f * hang : Mathf.Lerp(0.3f, 1f, fall);
             float legBend = t < hangSeconds ? 0.5f * hang : Mathf.Lerp(0.5f, 0.1f, fall);
             float brace = t < hangSeconds ? 0f : fall;
-            runnerPose.ApplyPose(runnerWeight, Mathf.Lerp(0f, 15f, hang) * (1f - fall), legWeight, legBend, 1f, brace, height);
+            runnerPose.ApplyPose(runnerWeight, Mathf.Lerp(0f, 15f, hang) * (1f - fall), legWeight, legBend, 1f, brace, height, fallDirection);
         }
     }
 }
