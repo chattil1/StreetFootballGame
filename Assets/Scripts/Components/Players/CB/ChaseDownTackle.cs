@@ -350,8 +350,9 @@ public class ChaseDownTackle : MonoBehaviour
         float grabFraction = contact ? Mathf.Lerp(firstGrabHeight, waistHeight, hang) : firstGrabHeight;
         float h = grabFraction * height;
         // In the runner's own frame: reaching = at the sides of his back; locked = hands meeting at the front of him.
-        Vector3 reachLeft = new Vector3(-0.15f * height, h + 0.03f * height, -0.04f * height);
-        Vector3 reachRight = new Vector3(0.15f * height, h + 0.03f * height, -0.04f * height);
+        // (reaching in, hands about hip-width apart - not spread wide like a skydiver)
+        Vector3 reachLeft = new Vector3(-0.11f * height, h + 0.03f * height, -0.04f * height);
+        Vector3 reachRight = new Vector3(0.11f * height, h + 0.03f * height, -0.04f * height);
         Vector3 lockedLeft = new Vector3(-0.06f * height, h, 0.09f * height);
         Vector3 lockedRight = new Vector3(0.06f * height, h, 0.09f * height);
         float wrapped = contact ? Ease(t / 0.15f) : Ease((diveU - 0.7f) / 0.3f) * 0.4f;
@@ -377,8 +378,10 @@ public class ChaseDownTackle : MonoBehaviour
         Vector3 hips = transform.position + up * (0.53f * height);
         Vector3 Local(float x, float y, float z) => transform.position + right * (x * height) + up * (y * height) + forward * (z * height);
         float nearSign = -side; // the leg away from the runner trails straight
-        Vector3 diveLeft = Local(-0.1f, nearSign < 0 ? 0.2f : 0.3f, nearSign < 0 ? -0.42f : -0.25f);
-        Vector3 diveRight = Local(0.1f, nearSign > 0 ? 0.2f : 0.3f, nearSign > 0 ? -0.42f : -0.25f);
+        // Dive legs: the push-off leg trailing straight, the other only half bent (it was bent ~90 degrees with the
+        // foot up behind him - the "skydiver" look).
+        Vector3 diveLeft = Local(-0.1f, nearSign < 0 ? 0.2f : 0.23f, nearSign < 0 ? -0.42f : -0.32f);
+        Vector3 diveRight = Local(0.1f, nearSign > 0 ? 0.2f : 0.23f, nearSign > 0 ? -0.42f : -0.32f);
         Vector3 groundBehind = Vector3.ProjectOnPlane(-forward, Vector3.up).normalized;
         Vector3 hipsOnGround = new Vector3(hips.x, groundY + 0.04f * height, hips.z);
         Vector3 dragLeft = hipsOnGround + groundBehind * (0.32f * height) - right * (0.1f * height);
@@ -410,7 +413,16 @@ public class ChaseDownTackle : MonoBehaviour
 
         float spineBend = contact ? Mathf.Lerp(10f, 20f, hang) : 10f;
         float headUp = contact ? Mathf.Lerp(45f, 15f, fall) : 45f;
-        cbPose.ApplyPose(weight, spineBend, headUp, 30f * -side, leftFoot, rightFoot, leftHand, rightHand, 0.7f);
+        // Knees and elbows point the way he's driving the runner (not down at the turf) while he's flying, easing
+        // back to their own bend once he's landed on him.
+        Vector3 driveDirection = Vector3.ProjectOnPlane(runnerTransform.position - transform.position, Vector3.up);
+        if (contact)
+        {
+            driveDirection = fallDirection;
+        }
+        float flying = !contact || Time.time < diveEndTime ? 1f : 1f - Ease((Time.time - diveEndTime) / 0.12f);
+        cbPose.ApplyPose(weight, spineBend, headUp, 30f * -side, leftFoot, rightFoot, leftHand, rightHand, 0.7f,
+            driveDirection, 0.8f * flying);
         if (cbPose.HasChestOffset)
         {
             cbChestLocal = Quaternion.Inverse(transform.rotation) * cbPose.ChestOffset;

@@ -24,8 +24,11 @@ public class TackleAnimation : MonoBehaviour
     /// angles are degrees (head across: + turns to his right); elbow squeeze 0 = out wide, 1 = tight to his sides.
     /// </summary>
     public void ApplyPose(float weight, float spineBendDegrees, float headUpDegrees, float headAcrossDegrees,
-        Vector3 leftFootTarget, Vector3 rightFootTarget, Vector3 leftHandTarget, Vector3 rightHandTarget, float elbowSqueeze)
+        Vector3 leftFootTarget, Vector3 rightFootTarget, Vector3 leftHandTarget, Vector3 rightHandTarget, float elbowSqueeze,
+        Vector3 bendToward = default(Vector3), float bendTowardWeight = 0f)
     {
+        // (bendToward: a world direction - the way the tackle is driving - that his knees and elbows point along,
+        // blended in by bendTowardWeight; otherwise knees bend forward/down and elbows out and down.)
         if (!FindBones())
         {
             return;
@@ -43,18 +46,24 @@ public class TackleAnimation : MonoBehaviour
             Turn(headBone, Quaternion.AngleAxis(headAcrossDegrees * weight, up) * Quaternion.AngleAxis(-headUpDegrees * weight, right));
         }
 
-        PoseLeg(leftUpperLeg, leftLowerLeg, leftFoot, leftFootTarget, weight, up, forward);
-        PoseLeg(rightUpperLeg, rightLowerLeg, rightFoot, rightFootTarget, weight, up, forward);
+        PoseLeg(leftUpperLeg, leftLowerLeg, leftFoot, leftFootTarget, weight, up, forward, bendToward, bendTowardWeight);
+        PoseLeg(rightUpperLeg, rightLowerLeg, rightFoot, rightFootTarget, weight, up, forward, bendToward, bendTowardWeight);
 
         if (leftUpperArm != null && rightUpperArm != null && leftLowerArm != null && rightLowerArm != null && leftHand != null && rightHand != null)
         {
             float armLength = Vector3.Distance(leftUpperArm.position, leftLowerArm.position) + Vector3.Distance(leftLowerArm.position, leftHand.position);
             float outward = 1f - 0.6f * elbowSqueeze;
             Vector3 elbowsDown = -up * (0.6f + 0.6f * elbowSqueeze);
-            ManCoverageCB.SolveArm(leftUpperArm, leftLowerArm, leftHand, leftHandTarget,
-                leftUpperArm.position + (-right * outward + elbowsDown - forward * 0.3f) * armLength, weight);
-            ManCoverageCB.SolveArm(rightUpperArm, rightLowerArm, rightHand, rightHandTarget,
-                rightUpperArm.position + (right * outward + elbowsDown - forward * 0.3f) * armLength, weight);
+            Vector3 leftElbow = (-right * outward + elbowsDown - forward * 0.3f).normalized;
+            Vector3 rightElbow = (right * outward + elbowsDown - forward * 0.3f).normalized;
+            if (bendTowardWeight > 0f && bendToward.sqrMagnitude > 1e-6f)
+            {
+                Vector3 drive = bendToward.normalized;
+                leftElbow = Vector3.Slerp(leftElbow, (drive - right * 0.35f).normalized, bendTowardWeight);
+                rightElbow = Vector3.Slerp(rightElbow, (drive + right * 0.35f).normalized, bendTowardWeight);
+            }
+            ManCoverageCB.SolveArm(leftUpperArm, leftLowerArm, leftHand, leftHandTarget, leftUpperArm.position + leftElbow * armLength, weight);
+            ManCoverageCB.SolveArm(rightUpperArm, rightLowerArm, rightHand, rightHandTarget, rightUpperArm.position + rightElbow * armLength, weight);
         }
 
         if (chest != null)
@@ -64,14 +73,20 @@ public class TackleAnimation : MonoBehaviour
         }
     }
 
-    void PoseLeg(Transform upper, Transform lower, Transform foot, Vector3 target, float weight, Vector3 up, Vector3 forward)
+    void PoseLeg(Transform upper, Transform lower, Transform foot, Vector3 target, float weight, Vector3 up, Vector3 forward,
+        Vector3 bendToward, float bendTowardWeight)
     {
         if (upper == null || lower == null || foot == null)
         {
             return;
         }
         float legLength = Vector3.Distance(upper.position, lower.position) + Vector3.Distance(lower.position, foot.position);
-        Vector3 kneeHint = upper.position + (forward * 1f - up * 0.3f) * legLength;
+        Vector3 knee = (forward * 1f - up * 0.3f).normalized;
+        if (bendTowardWeight > 0f && bendToward.sqrMagnitude > 1e-6f)
+        {
+            knee = Vector3.Slerp(knee, bendToward.normalized, bendTowardWeight);
+        }
+        Vector3 kneeHint = upper.position + knee * legLength;
         ManCoverageCB.SolveArm(upper, lower, foot, target, kneeHint, weight);
     }
 
