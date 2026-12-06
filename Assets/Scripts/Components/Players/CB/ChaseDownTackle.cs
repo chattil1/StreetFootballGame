@@ -35,6 +35,8 @@ public class ChaseDownTackle : MonoBehaviour
     [Header("Tackler")]
     [Tooltip("How flat he lays out in the dive (degrees from upright).")]
     public float diveLayoutDegrees = 70f;
+    [Tooltip("Least he lays out when he dives from close range (degrees from upright).")]
+    public float minLayoutDegrees = 45f;
     [Tooltip("How far he's laid over while hanging on the runner's waist, low behind him with his knees dragging on the turf (degrees from upright).")]
     public float hangLeanDegrees = 55f;
     [Tooltip("How flat he ends up lying across the runner's back (degrees from upright).")]
@@ -74,6 +76,7 @@ public class ChaseDownTackle : MonoBehaviour
     Vector3 diveStartPivot;
     float diveDuration = 0.22f;     // this dive's length: the time to actually reach him
     float diveGapMeters;
+    float layout = 70f;             // this dive's layout
     Quaternion diveStartYaw = Quaternion.identity;
     float diveEndTime;
     Quaternion diveStartRotation;
@@ -123,7 +126,11 @@ public class ChaseDownTackle : MonoBehaviour
         // ~2/3 of his height in front of his feet, so only the rest of the gap has to be flown.
         float unitsPerMeter = height / 1.88f;
         Vector3 gapVector = Vector3.ProjectOnPlane(receiver.transform.position - transform.position, Vector3.up);
-        float chestReach = Mathf.Sin(diveLayoutDegrees * Mathf.Deg2Rad) * 0.7f * height;
+        // From close range he doesn't lay out as flat (a lunge more than a dive): just enough that his chest reaches
+        // the runner's back, never flatter than Dive Layout Degrees.
+        float gapToBack = gapVector.magnitude - 0.155f * height;
+        layout = Mathf.Clamp(Mathf.Asin(Mathf.Clamp01(gapToBack / (0.7f * height))) * Mathf.Rad2Deg, Mathf.Min(minLayoutDegrees, diveLayoutDegrees), diveLayoutDegrees);
+        float chestReach = Mathf.Sin(layout * Mathf.Deg2Rad) * 0.7f * height;
         float flyDistance = Mathf.Max(0f, gapVector.magnitude - 0.155f * height - chestReach);
         Vector3 runnerVelocityNow = runnerBody != null ? Vector3.ProjectOnPlane(runnerBody.velocity, Vector3.up) : Vector3.zero;
         float runningAway = gapVector.sqrMagnitude > 1e-4f ? Mathf.Max(0f, Vector3.Dot(runnerVelocityNow, gapVector.normalized)) : 0f;
@@ -212,8 +219,8 @@ public class ChaseDownTackle : MonoBehaviour
         Vector3 toContact = Vector3.ProjectOnPlane(contactThen - diveStartPivot, Vector3.up);
         Quaternion yaw = toContact.sqrMagnitude > 1e-4f ? Quaternion.LookRotation(toContact.normalized, Vector3.up) : diveStartRotation;
         Quaternion startYaw = Quaternion.LookRotation(Vector3.ProjectOnPlane(diveStartRotation * Vector3.forward, Vector3.up).normalized, Vector3.up);
-        Quaternion rotation = CbRotation(Quaternion.Slerp(startYaw, yaw, ease), diveLayoutDegrees * ease);
-        Vector3 pivotThen = contactThen - CbRotation(yaw, diveLayoutDegrees) * cbChestLocal;
+        Quaternion rotation = CbRotation(Quaternion.Slerp(startYaw, yaw, ease), layout * ease);
+        Vector3 pivotThen = contactThen - CbRotation(yaw, layout) * cbChestLocal;
         Vector3 pivot = Vector3.Lerp(diveStartPivot, pivotThen, ease) + Vector3.up * (Mathf.Sin(Mathf.PI * u) * diveHop * height);
         Place(cbBody, pivot, rotation);
 
@@ -247,7 +254,7 @@ public class ChaseDownTackle : MonoBehaviour
             activeFall = Mathf.Lerp(standingFallSeconds, fallSeconds, carry);
             activeSharpness = Mathf.Lerp(standingFallSharpness, fallSharpness, carry);
             float unitsPerMeterLog = height / 1.88f;
-            Debug.Log($"Tackle: dive {diveDuration:F2} s from {diveGapMeters:F2} m away. Receiver speed {runSpeed / unitsPerMeterLog * 2.237f:F1} mph, " +
+            Debug.Log($"Tackle: dive {diveDuration:F2} s from {diveGapMeters:F2} m away, laid out {layout:F0} deg. Receiver speed {runSpeed / unitsPerMeterLog * 2.237f:F1} mph, " +
                       $"{Vector3.Dot(runnerVelocity, fallDirection) / unitsPerMeterLog * 2.237f:F1} mph of it the way he's hit (carry {carry:F2}) -> " +
                       $"carried on {activeHang:F3} s (max {hangSeconds:F2}), down in {activeHang + activeFall:F2} s, fall sharpness {activeSharpness:F1}.");
             runnerStartRotation = runnerBody.rotation;
@@ -296,8 +303,8 @@ public class ChaseDownTackle : MonoBehaviour
         {
             float du = Mathf.Clamp01((Time.time - startTime) / Mathf.Max(0.02f, diveDuration));
             float de = 1f - (1f - du) * (1f - du);
-            Vector3 target = ContactPoint(runnerPivot, fallFrame, firstGrabHeight * height) - CbRotation(contactYaw, diveLayoutDegrees) * cbChestLocal;
-            Place(cbBody, Vector3.Lerp(diveStartPivot, target, de), CbRotation(Quaternion.Slerp(diveStartYaw, contactYaw, de), diveLayoutDegrees * de));
+            Vector3 target = ContactPoint(runnerPivot, fallFrame, firstGrabHeight * height) - CbRotation(contactYaw, layout) * cbChestLocal;
+            Place(cbBody, Vector3.Lerp(diveStartPivot, target, de), CbRotation(Quaternion.Slerp(diveStartYaw, contactYaw, de), layout * de));
             return;
         }
         t = Time.time - diveEndTime; // the tackler's own hang / ride-down timing starts once he's landed on him
@@ -311,7 +318,7 @@ public class ChaseDownTackle : MonoBehaviour
         float lean;
         if (t < activeHang)
         {
-            lean = Mathf.Lerp(diveLayoutDegrees, hangLeanDegrees, slide);
+            lean = Mathf.Lerp(layout, hangLeanDegrees, slide);
         }
         else
         {

@@ -84,7 +84,7 @@ public class ManCoverageCB : MonoBehaviour
 
     [Header("Tackling (chase-down)")]
     [Tooltip("After the catch he chases the receiver; within this (meters, real size) he leaves his feet and dives at him. The tackle itself (timing, how flat he lays out, where he grabs, ...) is on the ChaseDownTackle component he gets when it starts.")]
-    public float diveRangeMeters = 1.8f;
+    public float diveRangeMeters = 1.3f;
 
     QB qb;
     Rigidbody body;
