@@ -266,6 +266,7 @@ public class ChaseDownTackle : MonoBehaviour
             {
                 runnerChestTurn = Quaternion.AngleAxis(180f, Vector3.up);
             }
+            runnerStartPivot = runnerBody.position; // where he is at the hit: the fall starts from here
             runner.BeginScriptedTackle();
             runnerBody.interpolation = RigidbodyInterpolation.None;
             runnerAnimatorSpeed = runnerAnimator != null ? runnerAnimator.speed : 1f;
