@@ -43,6 +43,7 @@ public class TackledPose : MonoBehaviour
     float captureTime = -1f;
     Vector3 leftHingeLocal, rightHingeLocal;   // which way each elbow bends, in its upper arm's own frame (zero = unknown)
     Vector3 captureForward;
+    float spineTwistBefore;
     bool loggedTuck;
     [Tooltip("Log one line describing the arms' tuck once he's down (for diagnosing).")]
     public bool logTuck = true;
@@ -149,6 +150,24 @@ public class TackledPose : MonoBehaviour
             Vector3 shouldersMid = 0.5f * (leftUpperArm.position + rightUpperArm.position);
             Vector3 hipsMid = leftUpperLeg != null && rightUpperLeg != null
                 ? 0.5f * (leftUpperLeg.position + rightUpperLeg.position) : transform.position + up * (0.5f * height);
+
+            // Untwist his upper body: his chest is turned on his hips (the run / catch pose he was frozen in can leave
+            // his shoulders turned right round - the "owl" twist that put his right arm on his left). Turn the top of
+            // his spine about its own length until the shoulder line lines up with the hip line again.
+            spineTwistBefore = 0f;
+            if (spine != null && spine.Length > 0 && leftUpperLeg != null && rightUpperLeg != null)
+            {
+                Vector3 spineAxis = (shouldersMid - hipsMid).normalized;
+                Vector3 hipLine = Vector3.ProjectOnPlane(rightUpperLeg.position - leftUpperLeg.position, spineAxis);
+                Vector3 shoulderLine = Vector3.ProjectOnPlane(rightUpperArm.position - leftUpperArm.position, spineAxis);
+                if (hipLine.sqrMagnitude > 1e-8f && shoulderLine.sqrMagnitude > 1e-8f)
+                {
+                    spineTwistBefore = Vector3.SignedAngle(shoulderLine, hipLine, spineAxis);
+                    Transform chestBone = spine[spine.Length - 1];
+                    chestBone.rotation = Quaternion.AngleAxis(spineTwistBefore * Mathf.Max(weight, armWeight), spineAxis) * chestBone.rotation;
+                    shouldersMid = 0.5f * (leftUpperArm.position + rightUpperArm.position);
+                }
+            }
             Vector3 bR = (rightUpperArm.position - leftUpperArm.position).normalized;
             Vector3 bU = Vector3.ProjectOnPlane(shouldersMid - hipsMid, bR).normalized;
             Vector3 bF = Vector3.Cross(bR, bU); // out of his chest
@@ -298,7 +317,7 @@ public class TackledPose : MonoBehaviour
         string twist = captureForward.sqrMagnitude > 1e-6f && nowForward.sqrMagnitude > 1e-6f
             ? $"{Vector3.SignedAngle(captureForward, nowForward, Vector3.up):F0}" : "?";
         Debug.Log("Tackle tuck (positions from mid-shoulders in fractions of height, along his own Right / Up (to the head) / Forward (chest)): " +
-                  $"lying {lying:F2}, body turned {twist} deg since the hit, bone-right vs root-right {Vector3.Dot(bR, transform.right):+0.00;-0.00} (negative = the root faces backwards, handled), ball in front of chest {Vector3.Dot(ballCenter - origin, bF) > 0f}. " +
+                  $"lying {lying:F2}, shoulders were twisted {spineTwistBefore:F0} deg on the hips (untwisted), body turned {twist} deg since the hit, bone-right vs root-right {Vector3.Dot(bR, transform.right):+0.00;-0.00} (negative = the root faces backwards, handled), ball in front of chest {Vector3.Dot(ballCenter - origin, bF) > 0f}. " +
                   $"Ball {P(ballCenter)}. " +
                   $"LEFT shoulder {P(leftUpperArm.position)} elbow {P(leftLowerArm.position)} wrist {P(leftHand.position)} (target {P(leftTarget)}, off by {Vector3.Distance(leftHand.position, leftTarget) / height:F3}), bend {Bend(leftUpperArm, leftLowerArm, leftHand):F0} deg, hinge known {leftHingeLocal != Vector3.zero}. " +
                   $"RIGHT shoulder {P(rightUpperArm.position)} elbow {P(rightLowerArm.position)} wrist {P(rightHand.position)} (target {P(rightTarget)}, off by {Vector3.Distance(rightHand.position, rightTarget) / height:F3}), bend {Bend(rightUpperArm, rightLowerArm, rightHand):F0} deg, hinge known {rightHingeLocal != Vector3.zero}.");
