@@ -15,6 +15,14 @@ public class TackledPose : MonoBehaviour
     Transform leftUpperArm, leftLowerArm, leftHand, rightUpperArm, rightLowerArm, rightHand;
     float nextBoneSearch;
 
+    [Header("Ball tuck (fractions of his height, from his left shoulder joint)")]
+    [Tooltip("How far in front of the shoulder the ball's centre sits (more = further out from his chest).")]
+    public float ballForward = 0.15f;
+    [Tooltip("How far below the shoulder the ball's centre sits.")]
+    public float ballDrop = 0.17f;
+    [Tooltip("How far in towards the middle of his chest the ball sits.")]
+    public float ballInward = 0.02f;
+
     [Tooltip("Seconds for his arms to curl up round the ball from wherever they were at the hit.")]
     public float curlSeconds = 0.18f;
     // His arms as they were at the moment of the hit (posed by his own catch / run code, which stops at the
@@ -112,7 +120,9 @@ public class TackledPose : MonoBehaviour
             // Ball security (as in the reference): the ball tucked "high and tight" against his ribs on the left, its
             // nose pointing forward and a little up; his left hand wrapped over the nose from the front, the forearm
             // along the ball and the elbow pinning the back end to his side; his right hand covering the inside top.
-            Vector3 ballCenter = leftUpperArm.position - up * (0.5f * armLength) + forward * (0.22f * armLength) + right * (0.06f * armLength);
+            // (In front of his chest - his torso is about 0.09 of his height deep from the shoulder joints, plus the
+            // ball's own half-thickness - so the ball sits against his jersey, not half inside him.)
+            Vector3 ballCenter = leftUpperArm.position - up * (ballDrop * height) + forward * (ballForward * height) + right * (ballInward * height);
             Vector3 ballAxis = (forward * 0.85f + up * 0.35f + right * 0.15f).normalized;
             float ballHalf = 0.075f * height;   // ~0.14 m: half a football's length
             float ballRadius = 0.045f * height; // ~0.085 m
