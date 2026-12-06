@@ -104,7 +104,15 @@ public class TackledPose : MonoBehaviour
         {
             return;
         }
-        Vector3 right = transform.right, up = transform.up, forward = transform.forward;
+        // His own body directions, from his bones. (Not the root object's: on this character the root faces
+        // backwards - its right is his left, its forward is his back - which put the ball behind him and twisted his
+        // arms round to reach it, bent his waist the wrong way and folded his knees the wrong way.)
+        Vector3 up = transform.up;
+        Vector3 right = leftUpperLeg != null && rightUpperLeg != null
+            ? Vector3.ProjectOnPlane(rightUpperLeg.position - leftUpperLeg.position, up)
+            : -transform.right;
+        right = right.sqrMagnitude > 1e-8f ? right.normalized : -transform.right;
+        Vector3 forward = Vector3.Cross(right, up);
 
         float perBone = waistBendDegrees * weight / Mathf.Max(1, spine.Length);
         foreach (Transform bone in spine)
@@ -143,11 +151,7 @@ public class TackledPose : MonoBehaviour
                 ? 0.5f * (leftUpperLeg.position + rightUpperLeg.position) : transform.position + up * (0.5f * height);
             Vector3 bR = (rightUpperArm.position - leftUpperArm.position).normalized;
             Vector3 bU = Vector3.ProjectOnPlane(shouldersMid - hipsMid, bR).normalized;
-            Vector3 bF = Vector3.Cross(bR, bU);
-            if (Vector3.Dot(bF, forward) < 0f)
-            {
-                bF = -bF;
-            }
+            Vector3 bF = Vector3.Cross(bR, bU); // out of his chest
 
             // How far he's gone over (0 = upright, 1 = lying on the turf).
             float lying = Mathf.Clamp01((Vector3.Angle(bU, Vector3.up) - 30f) / 50f);
@@ -294,7 +298,7 @@ public class TackledPose : MonoBehaviour
         string twist = captureForward.sqrMagnitude > 1e-6f && nowForward.sqrMagnitude > 1e-6f
             ? $"{Vector3.SignedAngle(captureForward, nowForward, Vector3.up):F0}" : "?";
         Debug.Log("Tackle tuck (positions from mid-shoulders in fractions of height, along his own Right / Up (to the head) / Forward (chest)): " +
-                  $"lying {lying:F2}, body turned {twist} deg since the hit, bone-right vs root-right {Vector3.Dot(bR, transform.right):+0.00;-0.00}. " +
+                  $"lying {lying:F2}, body turned {twist} deg since the hit, bone-right vs root-right {Vector3.Dot(bR, transform.right):+0.00;-0.00} (negative = the root faces backwards, handled), ball in front of chest {Vector3.Dot(ballCenter - origin, bF) > 0f}. " +
                   $"Ball {P(ballCenter)}. " +
                   $"LEFT shoulder {P(leftUpperArm.position)} elbow {P(leftLowerArm.position)} wrist {P(leftHand.position)} (target {P(leftTarget)}, off by {Vector3.Distance(leftHand.position, leftTarget) / height:F3}), bend {Bend(leftUpperArm, leftLowerArm, leftHand):F0} deg, hinge known {leftHingeLocal != Vector3.zero}. " +
                   $"RIGHT shoulder {P(rightUpperArm.position)} elbow {P(rightLowerArm.position)} wrist {P(rightHand.position)} (target {P(rightTarget)}, off by {Vector3.Distance(rightHand.position, rightTarget) / height:F3}), bend {Bend(rightUpperArm, rightLowerArm, rightHand):F0} deg, hinge known {rightHingeLocal != Vector3.zero}.");

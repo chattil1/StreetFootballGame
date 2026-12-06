@@ -86,6 +86,7 @@ public class ChaseDownTackle : MonoBehaviour
     Vector3 runnerStartPivot;
     Quaternion runnerYaw;             // the frame he falls in: facing the way he falls (away from the tackler)
     Quaternion runnerStartRotation;   // his own facing at the contact (kept: he may fall forward, sideways or back)
+    Quaternion runnerChestTurn = Quaternion.identity; // 180 about up if his root faces opposite his chest
     Vector3 fallDirection = Vector3.forward;
     Quaternion currentFallFrame = Quaternion.identity;
     // The timings for this tackle (between the standing and full-speed values, by how fast he was going the way he's hit)
@@ -258,6 +259,16 @@ public class ChaseDownTackle : MonoBehaviour
                       $"{Vector3.Dot(runnerVelocity, fallDirection) / unitsPerMeterLog * 2.237f:F1} mph of it the way he's hit (carry {carry:F2}) -> " +
                       $"carried on {activeHang:F3} s (max {hangSeconds:F2}), down in {activeHang + activeFall:F2} s, fall sharpness {activeSharpness:F1}.");
             runnerStartRotation = runnerBody.rotation;
+            // Which way his chest faces relative to his root object (on this character the root faces backwards).
+            runnerChestTurn = Quaternion.identity;
+            if (runnerAnimator != null && runnerAnimator.isHuman)
+            {
+                Transform l = runnerAnimator.GetBoneTransform(HumanBodyBones.LeftUpperLeg), r = runnerAnimator.GetBoneTransform(HumanBodyBones.RightUpperLeg);
+                if (l != null && r != null && Vector3.Dot(r.position - l.position, runner.transform.right) < 0f)
+                {
+                    runnerChestTurn = Quaternion.AngleAxis(180f, Vector3.up);
+                }
+            }
             runnerStartPivot = runnerBody.position;
             runner.BeginScriptedTackle();
             runnerBody.interpolation = RigidbodyInterpolation.None;
@@ -289,7 +300,8 @@ public class ChaseDownTackle : MonoBehaviour
         Quaternion tip = Quaternion.AngleAxis(pitch, Vector3.Cross(Vector3.up, fallDirection));
         // While he falls he turns to face the way he is being driven (up to Max Twist Degrees), finishing as he lands,
         // down chest-first along the tackler's force, as in the reference.
-        Quaternion faceFall = Quaternion.RotateTowards(runnerStartRotation, runnerYaw, maxTwistDegrees);
+        // (turning his chest - not his root, which faces the other way on this character - towards the fall)
+        Quaternion faceFall = Quaternion.RotateTowards(runnerStartRotation, runnerYaw * runnerChestTurn, maxTwistDegrees);
         float twist = Ease(down);
         Quaternion runnerRotation = tip * Quaternion.Slerp(runnerStartRotation, faceFall, twist);
         Quaternion fallFrame = tip * runnerYaw;   // same tip, in the frame facing the fall: where the CB holds on
