@@ -16,13 +16,13 @@ public class TackledPose : MonoBehaviour
     float nextBoneSearch;
     Transform leftFinger, leftThumb, rightFinger, rightThumb;
 
-    [Header("Ball tuck (fractions of his height, from his left shoulder joint)")]
+    [Header("Ball tuck (fractions of his height, from the middle of his shoulders)")]
     [Tooltip("How far in front of the shoulder the ball's centre sits (more = further out from his chest).")]
-    public float ballForward = 0.17f;
+    public float ballForward = 0.22f;
     [Tooltip("How far below the shoulder the ball's centre sits.")]
-    public float ballDrop = 0.17f;
-    [Tooltip("How far in towards the middle of his chest the ball sits.")]
-    public float ballInward = 0.02f;
+    public float ballDrop = 0.2f;
+    [Tooltip("How far to his left of the middle of his chest the ball sits.")]
+    public float ballInward = 0f;
 
     [Tooltip("Seconds for his arms to curl up round the ball from wherever they were at the hit.")]
     public float curlSeconds = 0.18f;
@@ -131,26 +131,27 @@ public class TackledPose : MonoBehaviour
                 bF = -bF;
             }
 
-            // Ball security: his left forearm crosses horizontally in front of his chest (elbow out at his left side,
-            // hand towards the middle of his chest, fingers pointing forward and palm up); the ball rests on top of the
-            // forearm against his chest, perpendicular to it - nose pointing out from his chest - with its inside
-            // end in the crook of the elbow; his right hand comes over from the right and covers the top of the ball.
-            Vector3 ballCenter = leftUpperArm.position - bU * (ballDrop * height) + bF * (ballForward * height) + bR * (ballInward * height);
-            Vector3 ballAxis = (bF * 0.9f + bU * 0.3f).normalized;
+            // Ball security: the ball held out in front of the middle of his chest, nose pointing forward (a little
+            // up); both forearms run forward alongside it, parallel to the nose, elbows out at his sides wrapping
+            // round the outside of his chest; one palm flat on each side of the ball at its middle, fingers pointing
+            // up the ball.
+            Vector3 ballCenter = shouldersMid - bU * (ballDrop * height) + bF * (ballForward * height) - bR * (ballInward * height);
+            Vector3 ballAxis = (bF * 0.95f + bU * 0.2f).normalized;
+            Vector3 ballUp = ProjectOff(bU, ballAxis);
             float ballRadius = 0.045f * height; // ~0.085 m
-            Vector3 gripWrist = ballCenter - bU * (ballRadius + 0.015f * height) + bR * (0.07f * height);
-            Vector3 coverWrist = ballCenter + bU * (ballRadius + 0.02f * height) + bR * (0.07f * height) + bF * (0.01f * height);
+            float palmGap = ballRadius + 0.02f * height; // wrist joint sits a little off the palm surface
+            Vector3 leftWrist = ballCenter - bR * palmGap - ballUp * (0.04f * height);
+            Vector3 rightWrist = ballCenter + bR * palmGap - ballUp * (0.04f * height);
             float gripWeight = armWeight * tuck;
             float coverWeight = armWeight * Mathf.Max(tuck, brace);
-            ManCoverageCB.SolveArm(leftUpperArm, leftLowerArm, leftHand, gripWrist,
-                leftUpperArm.position + (-bR * 0.5f - bU * 0.8f + bF * 0.3f) * armLength, gripWeight);
-            ManCoverageCB.SolveArm(rightUpperArm, rightLowerArm, rightHand, coverWrist,
-                rightUpperArm.position + (bR * 0.7f - bU * 0.5f + bF * 0.45f) * armLength, coverWeight);
+            ManCoverageCB.SolveArm(leftUpperArm, leftLowerArm, leftHand, leftWrist,
+                leftUpperArm.position + (-bR * 0.7f - bU * 0.6f - bF * 0.2f) * armLength, gripWeight);
+            ManCoverageCB.SolveArm(rightUpperArm, rightLowerArm, rightHand, rightWrist,
+                rightUpperArm.position + (bR * 0.7f - bU * 0.6f - bF * 0.2f) * armLength, coverWeight);
 
-            // Hands: left one pointing forward/out with the palm up under the ball; right one over the top of the
-            // ball, fingers pointing across to the left, palm down on it.
-            OrientHand(leftHand, leftFinger, leftThumb, false, (bF * 0.85f - bR * 0.15f).normalized, bU, gripWeight);
-            OrientHand(rightHand, rightFinger, rightThumb, true, (-bR * 0.85f + bF * 0.15f).normalized, -bU, coverWeight);
+            // Hands: fingers up the ball, palms flat against its sides (left palm facing right, right palm facing left).
+            OrientHand(leftHand, leftFinger, leftThumb, false, ballUp, bR, gripWeight);
+            OrientHand(rightHand, rightFinger, rightThumb, true, ballUp, -bR, coverWeight);
 
             // The ball itself goes into the tuck (moving with his body from here on), from wherever it was in his hand.
             if (ball != null && ballMesh != null)
