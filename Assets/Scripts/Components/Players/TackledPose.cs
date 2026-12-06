@@ -128,11 +128,12 @@ public class TackledPose : MonoBehaviour
             float ballRadius = 0.045f * height; // ~0.085 m
             Vector3 nose = ballCenter + ballAxis * ballHalf;
             Vector3 gripWrist = nose - ballAxis * (0.07f * height) - right * (0.03f * height) + up * (0.01f * height);
-            Vector3 coverWrist = ballCenter + up * (ballRadius + 0.02f * height) + right * (0.05f * height) - ballAxis * (0.03f * height);
+            // Supporting hand over the inside top of the ball, out in front of his chest with the ball.
+            Vector3 coverWrist = ballCenter + up * (ballRadius + 0.02f * height) + right * (0.05f * height) + forward * (0.025f * height) - ballAxis * (0.03f * height);
             ManCoverageCB.SolveArm(leftUpperArm, leftLowerArm, leftHand, gripWrist,
                 leftUpperArm.position + (-forward * 0.7f - up * 0.8f - right * 0.15f) * armLength, armWeight * tuck);
             ManCoverageCB.SolveArm(rightUpperArm, rightLowerArm, rightHand, coverWrist,
-                rightUpperArm.position + (right * 0.3f - up * 0.9f + forward * 0.1f) * armLength, armWeight * Mathf.Max(tuck, brace));
+                rightUpperArm.position + (right * 0.55f - up * 0.6f + forward * 0.35f) * armLength, armWeight * Mathf.Max(tuck, brace)); // elbow out in front and to the side: room to bend over the ball
 
             // The ball itself goes into the tuck (moving with his body from here on), from wherever it was in his hand.
             if (ball != null && ballMesh != null)
