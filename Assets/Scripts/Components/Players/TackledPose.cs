@@ -210,7 +210,6 @@ public class TackledPose : MonoBehaviour
             // leaves the arm's roll to chance, and the forearm can bend "backwards", wrapping it round to the other side.
             KeepHinge(leftUpperArm, leftLowerArm, leftHand, leftHingeLocal, gripWeight);
             KeepHinge(rightUpperArm, rightLowerArm, rightHand, rightHingeLocal, coverWeight);
-            LogTuck(bR, bU, bF, shouldersMid, ballCenter, leftWrist, rightWrist, lying, height);
 
             // Forearms follow their upper arms (rolling a forearm about its own length leaves the hand where it is).
             MatchRoll(leftLowerArm, leftHand, leftUpperArm, gripWeight);
@@ -221,8 +220,9 @@ public class TackledPose : MonoBehaviour
             // Each hand: fingers pointed at the nose, then rolled about that line so the thumb is on top of the ball
             // (ball's up). With fingers forward and thumbs up, each palm ends up facing in onto the ball by itself,
             // whatever this rig's bone axes are.
-            AimHand(leftHand, leftFinger, leftThumb, nose, flipLeftPalm ? -ballUp : ballUp, gripWeight);
-            AimHand(rightHand, rightFinger, rightThumb, nose, flipRightPalm ? -ballUp : ballUp, coverWeight);
+            AimHand(leftLowerArm, leftHand, leftFinger, leftThumb, nose, flipLeftPalm ? -ballUp : ballUp, gripWeight);
+            AimHand(rightLowerArm, rightHand, rightFinger, rightThumb, nose, flipRightPalm ? -ballUp : ballUp, coverWeight);
+            LogTuck(bR, bU, bF, shouldersMid, ballCenter, leftWrist, rightWrist, lying, height);
             // Where his palms actually are now (most of the way from the wrist to the knuckles).
             Vector3 leftPalm = leftFinger != null ? Vector3.Lerp(leftHand.position, leftFinger.position, 0.6f) : leftHand.position;
             Vector3 rightPalm = rightFinger != null ? Vector3.Lerp(rightHand.position, rightFinger.position, 0.6f) : rightHand.position;
@@ -252,14 +252,29 @@ public class TackledPose : MonoBehaviour
         }
     }
 
-    /// <summary>Fingers (wrist to middle knuckle) aimed at a point, then the hand rolled about that line so the thumb points along thumbUp.</summary>
-    static void AimHand(Transform hand, Transform finger, Transform thumb, Vector3 aimAt, Vector3 thumbUp, float weight)
+    /// <summary>
+    /// Thumbs up, fingers at the nose. First the forearm is twisted about its own length until the thumb is on top
+    /// (the twist happens in the forearm, where it belongs, so hand and forearm stay lined up); then the wrist aims
+    /// the fingers at the point; then a last small roll about the fingers puts the thumb exactly on top.
+    /// </summary>
+    static void AimHand(Transform lower, Transform hand, Transform finger, Transform thumb, Vector3 aimAt, Vector3 thumbUp, float weight)
     {
         if (hand == null || finger == null || weight < 0.001f)
         {
             return;
         }
-        Quaternion start = hand.rotation;
+        Quaternion lowerStart = lower != null ? lower.rotation : Quaternion.identity;
+        Quaternion handStart = hand.rotation;
+        if (lower != null && thumb != null)
+        {
+            Vector3 forearmAxis = (hand.position - lower.position).normalized;
+            Vector3 thumbNow = Vector3.ProjectOnPlane(thumb.position - hand.position, forearmAxis);
+            Vector3 thumbWant = Vector3.ProjectOnPlane(thumbUp, forearmAxis);
+            if (thumbNow.sqrMagnitude > 1e-10f && thumbWant.sqrMagnitude > 1e-10f)
+            {
+                lower.rotation = Quaternion.AngleAxis(Vector3.SignedAngle(thumbNow, thumbWant, forearmAxis), forearmAxis) * lower.rotation;
+            }
+        }
         Vector3 fingers = finger.position - hand.position;
         Vector3 want = aimAt - hand.position;
         if (fingers.sqrMagnitude > 1e-10f && want.sqrMagnitude > 1e-10f)
@@ -276,7 +291,16 @@ public class TackledPose : MonoBehaviour
                 hand.rotation = Quaternion.AngleAxis(Vector3.SignedAngle(thumbNow, thumbWant, axis), axis) * hand.rotation;
             }
         }
-        hand.rotation = Quaternion.Slerp(start, hand.rotation, weight);
+        if (lower != null)
+        {
+            Quaternion lowerDone = lower.rotation, handDone = hand.rotation;
+            lower.rotation = Quaternion.Slerp(lowerStart, lowerDone, weight);
+            hand.rotation = Quaternion.Slerp(handStart, handDone, weight);
+        }
+        else
+        {
+            hand.rotation = Quaternion.Slerp(handStart, hand.rotation, weight);
+        }
     }
 
     /// <summary>The way his toes point (from each foot to its toes, averaged, flat on his root's up) - his facing.</summary>
@@ -375,7 +399,7 @@ public class TackledPose : MonoBehaviour
                   $"lying {lying:F2}, chest-forward vs root-forward {Vector3.Dot(transform.TransformDirection(chestForwardLocal), transform.forward):+0.00;-0.00}, body turned {twist} deg since the hit, bone-right vs root-right {Vector3.Dot(bR, transform.right):+0.00;-0.00} (negative = the root faces backwards, handled), ball in front of chest {Vector3.Dot(ballCenter - origin, bF) > 0f}. " +
                   $"Ball {P(ballCenter)}. " +
                   $"LEFT shoulder {P(leftUpperArm.position)} elbow {P(leftLowerArm.position)} wrist {P(leftHand.position)} (target {P(leftTarget)}, off by {Vector3.Distance(leftHand.position, leftTarget) / height:F3}), bend {Bend(leftUpperArm, leftLowerArm, leftHand):F0} deg, hinge known {leftHingeLocal != Vector3.zero}. " +
-                  $"RIGHT shoulder {P(rightUpperArm.position)} elbow {P(rightLowerArm.position)} wrist {P(rightHand.position)} (target {P(rightTarget)}, off by {Vector3.Distance(rightHand.position, rightTarget) / height:F3}), bend {Bend(rightUpperArm, rightLowerArm, rightHand):F0} deg, hinge known {rightHingeLocal != Vector3.zero}.");
+                  $"RIGHT shoulder {P(rightUpperArm.position)} elbow {P(rightLowerArm.position)} wrist {P(rightHand.position)} (target {P(rightTarget)}, off by {Vector3.Distance(rightHand.position, rightTarget) / height:F3}), bend {Bend(rightUpperArm, rightLowerArm, rightHand):F0} deg, hinge known {rightHingeLocal != Vector3.zero}. Finger bones found: left {leftFinger != null && leftThumb != null}, right {rightFinger != null && rightThumb != null}; fingers point at the nose: left {Vector3.Angle(leftFinger != null ? leftFinger.position - leftHand.position : Vector3.zero, ballCenter - leftHand.position):F0} deg off, right {Vector3.Angle(rightFinger != null ? rightFinger.position - rightHand.position : Vector3.zero, ballCenter - rightHand.position):F0} deg off (from the ball centre).");
     }
 
     /// <summary>Rolls a bone about its own length so the given axis of it (a world vector from the bone) points as near to target as it can.</summary>
@@ -595,6 +619,11 @@ public class TackledPose : MonoBehaviour
             rightUpperArm = rightLowerArm != null ? rightLowerArm.parent : null;
             rightHand = Find("RightHand");
         }
+        // UMA finger bones (Finger01 = thumb, Finger03 = middle), if the avatar didn't map them.
+        if (leftFinger == null) leftFinger = Find("LeftHandFinger03_01");
+        if (leftThumb == null) leftThumb = Find("LeftHandFinger01_01");
+        if (rightFinger == null) rightFinger = Find("RightHandFinger03_01");
+        if (rightThumb == null) rightThumb = Find("RightHandFinger01_01");
         return leftUpperLeg != null && rightUpperLeg != null && spine != null;
     }
 
