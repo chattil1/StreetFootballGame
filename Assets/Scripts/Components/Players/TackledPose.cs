@@ -140,14 +140,42 @@ public class TackledPose : MonoBehaviour
             Vector3 ballUp = ProjectOff(bU, ballAxis);
             float ballRadius = 0.045f * height; // ~0.085 m
             float palmGap = ballRadius + 0.02f * height; // wrist joint sits a little off the palm surface
+            // The turf: the ball and his hands can't go below it. Lying face down, "in front of his chest" is down
+            // into the field, so the ball is held up on the turf under his chest and his elbows bend to reach it.
+            float turfClearance = 0f;
+            if (GroundBelow(ballCenter, height, out float groundY))
+            {
+                float lowest = groundY + ballRadius + 0.005f * height;
+                if (ballCenter.y < lowest)
+                {
+                    turfClearance = lowest - ballCenter.y;
+                    ballCenter.y = lowest;
+                }
+            }
             Vector3 leftWrist = ballCenter - bR * palmGap - ballUp * (0.04f * height);
             Vector3 rightWrist = ballCenter + bR * palmGap - ballUp * (0.04f * height);
+            if (turfClearance > 0f)
+            {
+                float wristLowest = groundY + 0.03f * height;
+                leftWrist.y = Mathf.Max(leftWrist.y, wristLowest);
+                rightWrist.y = Mathf.Max(rightWrist.y, wristLowest);
+            }
             float gripWeight = armWeight * tuck;
             float coverWeight = armWeight * Mathf.Max(tuck, brace);
+            // Elbows out to his sides; when the ball is pressed up off the turf they bend up and out (never into it).
+            Vector3 lift = turfClearance > 0f ? Vector3.up * 0.6f : Vector3.zero;
             ManCoverageCB.SolveArm(leftUpperArm, leftLowerArm, leftHand, leftWrist,
-                leftUpperArm.position + (-bR * 0.7f - bU * 0.6f - bF * 0.2f) * armLength, gripWeight);
+                leftUpperArm.position + (-bR * 0.7f - bU * 0.6f - bF * 0.2f + lift) * armLength, gripWeight);
             ManCoverageCB.SolveArm(rightUpperArm, rightLowerArm, rightHand, rightWrist,
-                rightUpperArm.position + (bR * 0.7f - bU * 0.6f - bF * 0.2f) * armLength, coverWeight);
+                rightUpperArm.position + (bR * 0.7f - bU * 0.6f - bF * 0.2f + lift) * armLength, coverWeight);
+
+            // Upper arm and forearm rolled about their own length so they face the same way as the shoulder above
+            // them (their "forward" matching his shoulder's), instead of the twist left over from the animation.
+            Transform leftShoulder = leftUpperArm.parent, rightShoulder = rightUpperArm.parent;
+            MatchRoll(leftUpperArm, leftLowerArm, leftShoulder, gripWeight);
+            MatchRoll(leftLowerArm, leftHand, leftShoulder, gripWeight);
+            MatchRoll(rightUpperArm, rightLowerArm, rightShoulder, coverWeight);
+            MatchRoll(rightLowerArm, rightHand, rightShoulder, coverWeight);
 
             // Hands: fingers up the ball, palms flat against its sides (left palm facing right, right palm facing left).
             OrientHand(leftHand, leftFinger, leftThumb, false, ballUp, bR, gripWeight);
@@ -172,6 +200,51 @@ public class TackledPose : MonoBehaviour
                 ball.position += Vector3.Lerp(Vector3.zero, ballCenter - meshCenter, tuckWeight);
             }
         }
+    }
+
+    /// <summary>Rolls a bone about its own length (to its child) so its forward faces the way the reference bone's forward does.</summary>
+    static void MatchRoll(Transform bone, Transform child, Transform reference, float weight)
+    {
+        if (bone == null || child == null || reference == null || weight < 0.001f)
+        {
+            return;
+        }
+        Vector3 axis = child.position - bone.position;
+        if (axis.sqrMagnitude < 1e-10f)
+        {
+            return;
+        }
+        axis.Normalize();
+        Vector3 current = Vector3.ProjectOnPlane(bone.forward, axis);
+        Vector3 wanted = Vector3.ProjectOnPlane(reference.forward, axis);
+        if (current.sqrMagnitude < 1e-8f || wanted.sqrMagnitude < 1e-8f)
+        {
+            return;
+        }
+        float angle = Vector3.SignedAngle(current, wanted, axis) * weight;
+        bone.rotation = Quaternion.AngleAxis(angle, axis) * bone.rotation; // about its own length: the child stays put
+    }
+
+    /// <summary>Height of the field (any static collider) under this point.</summary>
+    static bool GroundBelow(Vector3 point, float reach, out float groundY)
+    {
+        groundY = 0f;
+        bool found = false;
+        float best = float.MaxValue;
+        foreach (RaycastHit hit in Physics.RaycastAll(point + Vector3.up * reach, Vector3.down, reach * 3f, ~0, QueryTriggerInteraction.Ignore))
+        {
+            if (hit.rigidbody != null)
+            {
+                continue; // a player or the ball, not the field
+            }
+            if (hit.distance < best)
+            {
+                best = hit.distance;
+                groundY = hit.point.y;
+                found = true;
+            }
+        }
+        return found;
     }
 
     static Vector3 ProjectOff(Vector3 v, Vector3 axis)
