@@ -279,10 +279,41 @@ public class ChaseDownTackle : MonoBehaviour
         }
     }
 
+    // Where everyone is during the tackle (diagnosing anyone sliding across the field)
+    int trackStage = -1;
+    Vector3 trackRunnerStart, trackHipsStart, trackCbStart;
+
+    void TrackPositions(float t)
+    {
+        int stage = t < activeHang ? 0 : (t < activeHang + activeFall ? 1 : (t < activeHang + activeFall + slideSeconds ? 2 : 3));
+        if (stage == trackStage)
+        {
+            return;
+        }
+        Animator anim = runnerAnimator;
+        Transform hipsBone = anim != null && anim.isHuman ? anim.GetBoneTransform(HumanBodyBones.Hips) : null;
+        Vector3 hips = hipsBone != null ? hipsBone.position : runner.transform.position;
+        float m = height / 1.88f;
+        if (trackStage < 0)
+        {
+            trackRunnerStart = runner.transform.position;
+            trackHipsStart = hips;
+            trackCbStart = transform.position;
+        }
+        QB qbNow = FindObjectOfType<QB>();
+        string toQb(Vector3 p) => qbNow != null ? $"{Vector3.Distance(Vector3.ProjectOnPlane(p, Vector3.up), Vector3.ProjectOnPlane(qbNow.transform.position, Vector3.up)) / m:F1} m from the QB" : "";
+        string[] names = { "hit", "landed on him", "down", "stopped" };
+        Debug.Log($"Tackle positions at '{names[stage]}' ({t:F2} s): receiver root moved {Vector3.Distance(runner.transform.position, trackRunnerStart) / m:F2} m ({toQb(runner.transform.position)}), " +
+                  $"his hips moved {Vector3.Distance(hips, trackHipsStart) / m:F2} m, CB moved {Vector3.Distance(transform.position, trackCbStart) / m:F2} m ({toQb(transform.position)}). " +
+                  $"Fall direction {fallDirection}, carry direction {runDirection}, run speed {runSpeed / m:F2} m/s, root motion {(anim != null && anim.applyRootMotion)}.");
+        trackStage = stage;
+    }
+
     void AfterContactStep()
     {
         float t = Time.time - contactTime;
         float total = activeHang + activeFall + slideSeconds;
+        TrackPositions(t);
 
         // Runner: slowing to a stop along his line, stumbling, then pitching forward onto the turf.
         float tc = Mathf.Min(t, total);
