@@ -18,7 +18,7 @@ public class TackledPose : MonoBehaviour
 
     [Header("Ball tuck (fractions of his height, from his left shoulder joint)")]
     [Tooltip("How far in front of the shoulder the ball's centre sits (more = further out from his chest).")]
-    public float ballForward = 0.15f;
+    public float ballForward = 0.17f;
     [Tooltip("How far below the shoulder the ball's centre sits.")]
     public float ballDrop = 0.17f;
     [Tooltip("How far in towards the middle of his chest the ball sits.")]
@@ -131,27 +131,26 @@ public class TackledPose : MonoBehaviour
                 bF = -bF;
             }
 
-            // Ball security (as in the reference): the ball tucked "high and tight" against his ribs on the left, its
-            // nose pointing forward and a little up, out in front of his chest (not in it); his left forearm along
-            // the ball with the hand wrapped over the nose and the elbow back by his side pinning the back end; his
-            // right arm across the front of his chest, elbow out in front, hand over the inside top of the ball.
+            // Ball security: his left forearm crosses horizontally in front of his chest (elbow out at his left side,
+            // hand towards the middle of his chest, fingers pointing forward and palm up); the ball rests on top of the
+            // forearm against his chest, perpendicular to it - nose pointing out from his chest - with its inside
+            // end in the crook of the elbow; his right hand comes over from the right and covers the top of the ball.
             Vector3 ballCenter = leftUpperArm.position - bU * (ballDrop * height) + bF * (ballForward * height) + bR * (ballInward * height);
-            Vector3 ballAxis = (bF * 0.85f + bU * 0.35f + bR * 0.15f).normalized;
-            float ballHalf = 0.075f * height;   // ~0.14 m: half a football's length
+            Vector3 ballAxis = (bF * 0.9f + bU * 0.3f).normalized;
             float ballRadius = 0.045f * height; // ~0.085 m
-            Vector3 nose = ballCenter + ballAxis * ballHalf;
-            Vector3 gripWrist = nose - ballAxis * (0.07f * height) - bR * (0.035f * height) + bU * (0.01f * height);
-            Vector3 coverWrist = ballCenter + bU * (ballRadius + 0.02f * height) + bR * (0.04f * height) + bF * (0.02f * height) - ballAxis * (0.03f * height);
+            Vector3 gripWrist = ballCenter - bU * (ballRadius + 0.015f * height) + bR * (0.07f * height);
+            Vector3 coverWrist = ballCenter + bU * (ballRadius + 0.02f * height) + bR * (0.07f * height) + bF * (0.01f * height);
             float gripWeight = armWeight * tuck;
             float coverWeight = armWeight * Mathf.Max(tuck, brace);
             ManCoverageCB.SolveArm(leftUpperArm, leftLowerArm, leftHand, gripWrist,
-                leftUpperArm.position + (-bR * 0.6f - bU * 0.8f - bF * 0.3f) * armLength, gripWeight);
+                leftUpperArm.position + (-bR * 0.5f - bU * 0.8f + bF * 0.3f) * armLength, gripWeight);
             ManCoverageCB.SolveArm(rightUpperArm, rightLowerArm, rightHand, coverWrist,
                 rightUpperArm.position + (bR * 0.7f - bU * 0.5f + bF * 0.45f) * armLength, coverWeight);
 
-            // Hands turned onto the ball: fingers along it towards the nose, palms against it.
-            OrientHand(leftHand, leftFinger, leftThumb, false, ballAxis, ProjectOff(ballCenter - gripWrist, ballAxis), gripWeight);
-            OrientHand(rightHand, rightFinger, rightThumb, true, ballAxis, ProjectOff(ballCenter - coverWrist, ballAxis), coverWeight);
+            // Hands: left one pointing forward/out with the palm up under the ball; right one over the top of the
+            // ball, fingers pointing across to the left, palm down on it.
+            OrientHand(leftHand, leftFinger, leftThumb, false, (bF * 0.85f - bR * 0.15f).normalized, bU, gripWeight);
+            OrientHand(rightHand, rightFinger, rightThumb, true, (-bR * 0.85f + bF * 0.15f).normalized, -bU, coverWeight);
 
             // The ball itself goes into the tuck (moving with his body from here on), from wherever it was in his hand.
             if (ball != null && ballMesh != null)
