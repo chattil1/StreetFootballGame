@@ -23,6 +23,10 @@ public class TackledPose : MonoBehaviour
     public float ballDrop = 0.06f;
     [Tooltip("How far to his left side the ball sits (room for it on the turf beside his chest when he's face down).")]
     public float ballInward = 0.12f;
+    [Tooltip("Once he's down: how far ahead of his shoulders (towards his head) the ball sits on the turf.")]
+    public float ballAheadWhenDown = 0.1f;
+    [Tooltip("Once he's down: how far to his left (beside his neck) the ball sits on the turf.")]
+    public float ballSideWhenDown = 0.13f;
     [Header("Hands on the ball")]
     [Tooltip("Turn on if his left palm ends up facing away from the ball.")]
     public bool flipLeftPalm;
@@ -136,57 +140,69 @@ public class TackledPose : MonoBehaviour
                 bF = -bF;
             }
 
-            // Ball security: the ball held out in front of the middle of his chest, nose pointing forward (a little
-            // up); both forearms run forward alongside it, parallel to the nose, elbows out at his sides wrapping
-            // round the outside of his chest; one palm flat on each side of the ball at its middle, fingers pointing
-            // up the ball.
-            Vector3 ballCenter = shouldersMid - bU * (ballDrop * height) + bF * (ballForward * height) - bR * (ballInward * height);
-            Vector3 ballAxis = (bF * 0.95f + bU * 0.2f).normalized;
-            Vector3 ballUp = ProjectOff(bU, ballAxis);
+            // How far he's gone over (0 = upright, 1 = lying on the turf).
+            float lying = Mathf.Clamp01((Vector3.Angle(bU, Vector3.up) - 30f) / 50f);
+
+            // Ball security.
+            //  Upright: ball out in front of his chest on the left, nose forward.
+            //  Lying: ball on the turf beside his neck on the left, a little ahead of his shoulders, nose pointing
+            //  the way he's going down (towards his head).
+            Vector3 uprightBall = shouldersMid - bU * (ballDrop * height) + bF * (ballForward * height) - bR * (ballInward * height);
+            Vector3 lyingBall = shouldersMid + bU * (ballAheadWhenDown * height) - bR * (ballSideWhenDown * height);
+            Vector3 ballCenter = Vector3.Lerp(uprightBall, lyingBall, lying);
+            Vector3 ballAxis = Vector3.Slerp((bF * 0.95f + bU * 0.2f).normalized, (bU * 0.9f - bR * 0.2f).normalized, lying).normalized;
             float ballRadius = 0.045f * height; // ~0.085 m
-            float palmGap = ballRadius + 0.02f * height; // wrist joint sits a little off the palm surface
-            // The turf: the ball and his hands can't go below it. Lying face down, "in front of his chest" is down
-            // into the field, so the ball is held up on the turf under his chest and his elbows bend to reach it.
-            float turfClearance = 0f;
-            if (GroundBelow(ballCenter, height, out float groundY))
+            float ballHalf = 0.075f * height;   // ~0.14 m
+            // On the turf, not in it: once he's down the ball rests on the field.
+            float groundY = float.MinValue;
+            if (GroundBelow(ballCenter, height, out float foundGround))
             {
-                float lowest = groundY + ballRadius + 0.005f * height;
-                if (ballCenter.y < lowest)
-                {
-                    turfClearance = lowest - ballCenter.y;
-                    ballCenter.y = lowest;
-                }
+                groundY = foundGround;
+                float onTurf = groundY + ballRadius + 0.005f * height;
+                ballCenter.y = Mathf.Lerp(Mathf.Max(ballCenter.y, onTurf), onTurf, lying);
             }
-            Vector3 leftWrist = ballCenter - bR * palmGap - ballUp * (0.04f * height);
-            Vector3 rightWrist = ballCenter + bR * palmGap - ballUp * (0.04f * height);
-            if (turfClearance > 0f)
+            Vector3 worldTop = Vector3.Slerp(bF, Vector3.up, lying).normalized; // the ball's top: away from the turf once down
+            Vector3 ballUp = ProjectOff(worldTop, ballAxis);
+            Vector3 inside = ProjectOff(bR, ballAxis);                         // the ball's side facing his body
+            Vector3 nose = ballCenter + ballAxis * ballHalf;
+            float palmGap = ballRadius + 0.02f * height;                      // wrist joint a little off the palm surface
+
+            // Left (ball) arm: palm on the outside middle of the ball, forearm along it towards the nose, elbow back
+            // and out at his side.
+            Vector3 leftWrist = ballCenter - inside * palmGap - ballAxis * (0.03f * height);
+            // Right arm: wraps round the front, the forearm pointing at the tip of the nose and the hand covering the
+            // inside top of the ball. The elbow is put back along the line from the nose through the hand, so the
+            // forearm lines up with the nose.
+            Vector3 rightWrist = ballCenter + ballUp * (ballRadius * 0.7f + 0.02f * height) + inside * (ballRadius * 0.6f) - ballAxis * (0.035f * height);
+            float forearm = Vector3.Distance(rightLowerArm.position, rightHand.position);
+            Vector3 towardNose = (nose - rightWrist).sqrMagnitude > 1e-8f ? (nose - rightWrist).normalized : ballAxis;
+            Vector3 rightElbowWant = rightWrist - towardNose * forearm + ballUp * (0.03f * height);
+            if (groundY > float.MinValue)
             {
                 float wristLowest = groundY + 0.03f * height;
                 leftWrist.y = Mathf.Max(leftWrist.y, wristLowest);
                 rightWrist.y = Mathf.Max(rightWrist.y, wristLowest);
+                rightElbowWant.y = Mathf.Max(rightElbowWant.y, groundY + 0.05f * height);
             }
             float gripWeight = armWeight * tuck;
             float coverWeight = armWeight * Mathf.Max(tuck, brace);
-            // Elbows out to his sides; when the ball is pressed up off the turf they bend up and out (never into it).
-            Vector3 lift = turfClearance > 0f ? Vector3.up * 0.6f : Vector3.zero;
-            ManCoverageCB.SolveArm(leftUpperArm, leftLowerArm, leftHand, leftWrist,
-                leftUpperArm.position + (-bR * 0.7f - bU * 0.6f - bF * 0.2f + lift) * armLength, gripWeight);
-            ManCoverageCB.SolveArm(rightUpperArm, rightLowerArm, rightHand, rightWrist,
-                rightUpperArm.position + (bR * 0.7f - bU * 0.6f - bF * 0.2f + lift) * armLength, coverWeight);
+            Vector3 leftElbowHint = leftUpperArm.position + (-bR * 0.7f - bU * 0.5f + Vector3.up * (0.5f * lying)) * armLength;
+            ManCoverageCB.SolveArm(leftUpperArm, leftLowerArm, leftHand, leftWrist, leftElbowHint, gripWeight);
+            ManCoverageCB.SolveArm(rightUpperArm, rightLowerArm, rightHand, rightWrist, rightElbowWant, coverWeight);
 
-            // Upper arm and forearm rolled about their own length so they face the same way as the shoulder above
-            // them (their "forward" matching his shoulder's), instead of the twist left over from the animation.
+            // Bone roll: left upper arm and forearm face the way his shoulder does; right upper arm (once he's down)
+            // turned so its -right points along his body's up - the way the tackle drives him - and the forearm
+            // follows the upper arm.
             Transform leftShoulder = leftUpperArm.parent, rightShoulder = rightUpperArm.parent;
             MatchRoll(leftUpperArm, leftLowerArm, leftShoulder, gripWeight);
             MatchRoll(leftLowerArm, leftHand, leftShoulder, gripWeight);
-            MatchRoll(rightUpperArm, rightLowerArm, rightShoulder, coverWeight);
-            MatchRoll(rightLowerArm, rightHand, rightShoulder, coverWeight);
+            MatchRoll(rightUpperArm, rightLowerArm, rightShoulder, coverWeight * (1f - lying));
+            RollAxisToward(rightUpperArm, rightLowerArm, -rightUpperArm.right, transform.up, coverWeight * lying);
+            MatchRoll(rightLowerArm, rightHand, rightUpperArm, coverWeight);
 
-            // Hands: fingers up the ball, palms flat against its sides (left palm facing right, right palm facing left).
-            // Hands: each hand's -up axis pointed up the ball, then turned about it so the palm faces the middle of
-            // the ball's side.
+            // Hands: left palm on the ball's outer side; right hand over the inside top, fingers towards the nose.
             HandOnBall(leftHand, leftFinger, leftThumb, false ^ flipLeftPalm, ballUp, ballCenter, gripWeight);
-            HandOnBall(rightHand, rightFinger, rightThumb, true ^ flipRightPalm, ballUp, ballCenter, coverWeight);
+            OrientHand(rightHand, rightFinger, rightThumb, true ^ flipRightPalm, ballAxis, -ballUp, coverWeight);
 
             // The ball itself goes into the tuck (moving with his body from here on), from wherever it was in his hand.
             if (ball != null && ballMesh != null)
@@ -207,6 +223,28 @@ public class TackledPose : MonoBehaviour
                 ball.position += Vector3.Lerp(Vector3.zero, ballCenter - meshCenter, tuckWeight);
             }
         }
+    }
+
+    /// <summary>Rolls a bone about its own length so the given axis of it (a world vector from the bone) points as near to target as it can.</summary>
+    static void RollAxisToward(Transform bone, Transform child, Vector3 boneAxis, Vector3 target, float weight)
+    {
+        if (bone == null || child == null || weight < 0.001f)
+        {
+            return;
+        }
+        Vector3 length = child.position - bone.position;
+        if (length.sqrMagnitude < 1e-10f)
+        {
+            return;
+        }
+        length.Normalize();
+        Vector3 current = Vector3.ProjectOnPlane(boneAxis, length);
+        Vector3 wanted = Vector3.ProjectOnPlane(target, length);
+        if (current.sqrMagnitude < 1e-8f || wanted.sqrMagnitude < 1e-8f)
+        {
+            return;
+        }
+        bone.rotation = Quaternion.AngleAxis(Vector3.SignedAngle(current, wanted, length) * weight, length) * bone.rotation;
     }
 
     /// <summary>Rolls a bone about its own length (to its child) so its forward faces the way the reference bone's forward does.</summary>
