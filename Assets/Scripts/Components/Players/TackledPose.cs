@@ -5,7 +5,7 @@ using UnityEngine;
 /// ApplyPose each frame:
 ///  - waist bend (where he's being held),
 ///  - legs: from his own stride, buckling (knees bent, shins folding back), to straight back behind him on the turf,
-///  - left arm tucking the ball into his chest, right arm reaching out ahead to break his fall.
+///  - both arms curled up protecting the ball: ball tucked into the middle of his chest, other hand over it.
 /// </summary>
 public class TackledPose : MonoBehaviour
 {
@@ -19,7 +19,7 @@ public class TackledPose : MonoBehaviour
     /// <param name="legBend">0 = legs straight along his body, 1 = knees fully buckled (shins folded back).</param>
     /// <param name="tuck">Left arm tucking the ball in (0..1).</param>
     /// <param name="brace">Right arm reaching out ahead to break the fall (0..1).</param>
-    /// <param name="fallDirection">Horizontal: the way he's going down (the right arm reaches that way to break the fall).</param>
+    /// <param name="fallDirection">Horizontal: the way he's going down (kept for callers; the arms now stay curled round the ball).</param>
     public void ApplyPose(float weight, float waistBendDegrees, float legWeight, float legBend, float tuck, float brace, float height, Vector3 fallDirection)
     {
         if (!FindBones())
@@ -40,17 +40,16 @@ public class TackledPose : MonoBehaviour
         if (rightUpperArm != null && leftUpperArm != null && rightLowerArm != null && leftLowerArm != null && rightHand != null && leftHand != null)
         {
             float armLength = Vector3.Distance(rightUpperArm.position, rightLowerArm.position) + Vector3.Distance(rightLowerArm.position, rightHand.position);
-            // Right arm: straight down from the catch to his side as soon as he's hit, then out the way he's
-            // falling, towards the turf, to break the fall.
-            Vector3 atSide = rightUpperArm.position + (-up * 0.85f + forward * 0.2f + right * 0.2f) * armLength;
-            Vector3 toGround = (fallDirection * 0.8f + Vector3.down * 0.6f).normalized;
-            Vector3 breakFall = rightUpperArm.position + toGround * (0.95f * armLength);
-            Vector3 reach = Vector3.Lerp(atSide, breakFall, brace);
-            ManCoverageCB.SolveArm(rightUpperArm, rightLowerArm, rightHand, reach,
-                rightUpperArm.position + (right * 0.6f - up * 0.6f - forward * 0.2f) * armLength, weight);
-            Vector3 tuckSpot = leftUpperArm.position + (forward * 0.35f - up * 0.5f + right * 0.3f) * armLength;
-            ManCoverageCB.SolveArm(leftUpperArm, leftLowerArm, leftHand, tuckSpot,
-                leftUpperArm.position + (-right * 0.5f - up * 0.8f - forward * 0.3f) * armLength, weight * tuck);
+            // Both arms curled up to protect the ball (as in the reference): the ball (in his left hand) pulled in
+            // tight to the middle of his chest, his right hand clamped over it, elbows tucked in to his sides.
+            Vector3 shoulders = 0.5f * (leftUpperArm.position + rightUpperArm.position);
+            Vector3 chest = shoulders - up * (0.35f * armLength) + forward * (0.3f * armLength);
+            Vector3 ballHand = chest - right * (0.05f * armLength);
+            Vector3 coverHand = chest + forward * (0.12f * armLength) + right * (0.05f * armLength) + up * (0.05f * armLength);
+            ManCoverageCB.SolveArm(leftUpperArm, leftLowerArm, leftHand, ballHand,
+                leftUpperArm.position + (-right * 0.35f - up * 0.9f - forward * 0.2f) * armLength, weight * tuck);
+            ManCoverageCB.SolveArm(rightUpperArm, rightLowerArm, rightHand, coverHand,
+                rightUpperArm.position + (right * 0.35f - up * 0.9f - forward * 0.2f) * armLength, weight * Mathf.Max(tuck, brace));
         }
     }
 

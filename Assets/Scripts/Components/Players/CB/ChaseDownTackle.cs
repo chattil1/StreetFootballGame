@@ -360,9 +360,15 @@ public class ChaseDownTackle : MonoBehaviour
         // (reaching in, hands about hip-width apart - not spread wide like a skydiver)
         Vector3 reachLeft = new Vector3(-0.11f * height, h + 0.03f * height, -0.04f * height);
         Vector3 reachRight = new Vector3(0.11f * height, h + 0.03f * height, -0.04f * height);
-        Vector3 lockedLeft = new Vector3(-0.06f * height, h, 0.09f * height);
-        Vector3 lockedRight = new Vector3(0.06f * height, h, 0.09f * height);
-        float wrapped = contact ? Ease(t / 0.15f) : Ease((diveU - 0.7f) / 0.3f) * 0.4f;
+        // Locked: hands clasped on the far side of him, just outside his body (his widest half-width, so they're
+        // round him whichever way he's turned) - held from the hit to the end.
+        Vector3 lockedLeft = new Vector3(-0.05f * height, h, 0.12f * height);
+        Vector3 lockedRight = new Vector3(0.05f * height, h, 0.12f * height);
+        // His arms are already closing round him as he arrives, and fully locked within a few hundredths of a
+        // second of the hit.
+        float closeFrom = 0.6f * impactAtDiveFraction;
+        float wrapped = contact ? Mathf.Max(0.6f, Ease(t / 0.06f))
+                                : 0.6f * Ease((diveU - closeFrom) / Mathf.Max(0.01f, impactAtDiveFraction - closeFrom));
         // (In the frame facing the way he'll fall - i.e. from the tackler's side - tipped over with him.)
         Quaternion holdFrame = runnerTransform.rotation;
         if (contact)
@@ -455,7 +461,7 @@ public class ChaseDownTackle : MonoBehaviour
             float buckle = Ease(t / 0.05f);
             float legWeight = buckle;
             float legBend = t < activeHang ? 0.95f * buckle : Mathf.Lerp(0.95f, 0.15f, fall);
-            float brace = t < activeHang ? 0f : fall;
+            float brace = 0f; // (arms stay curled round the ball, no reaching out to break the fall)
             runnerPose.ApplyPose(runnerWeight, Mathf.Lerp(0f, 15f, hangAll) * (1f - fall), legWeight, legBend, 1f, brace, height, fallDirection);
         }
     }
