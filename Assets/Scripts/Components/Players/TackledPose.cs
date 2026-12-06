@@ -15,6 +15,35 @@ public class TackledPose : MonoBehaviour
     Transform leftUpperArm, leftLowerArm, leftHand, rightUpperArm, rightLowerArm, rightHand;
     float nextBoneSearch;
 
+    [Tooltip("Seconds for his arms to curl up round the ball from wherever they were at the hit.")]
+    public float curlSeconds = 0.18f;
+    // His arms as they were at the moment of the hit (posed by his own catch / run code, which stops at the
+    // tackle): the curl starts from here, not from the bare animation pose (that one-frame jump was the arm
+    // snapping out to the side).
+    Transform[] heldBones;
+    Quaternion[] heldRotations;
+    float captureTime = -1f;
+
+    /// <summary>Call at the moment of the hit, before anything re-poses him.</summary>
+    public void CaptureArms()
+    {
+        nextBoneSearch = 0f;
+        if (!FindBones() || leftUpperArm == null || rightUpperArm == null)
+        {
+            return;
+        }
+        heldBones = new[] { leftUpperArm.parent, leftUpperArm, leftLowerArm, leftHand, rightUpperArm.parent, rightUpperArm, rightLowerArm, rightHand };
+        heldRotations = new Quaternion[heldBones.Length];
+        for (int i = 0; i < heldBones.Length; i++)
+        {
+            if (heldBones[i] != null)
+            {
+                heldRotations[i] = heldBones[i].localRotation;
+            }
+        }
+        captureTime = Time.time;
+    }
+
     /// <param name="legWeight">How much the legs follow the pose rather than his own stride (0..1).</param>
     /// <param name="legBend">0 = legs straight along his body, 1 = knees fully buckled (shins folded back).</param>
     /// <param name="tuck">Left arm tucking the ball in (0..1).</param>
@@ -39,6 +68,24 @@ public class TackledPose : MonoBehaviour
 
         if (rightUpperArm != null && leftUpperArm != null && rightLowerArm != null && leftLowerArm != null && rightHand != null && leftHand != null)
         {
+            // Start from his arms as they were at the hit and curl them in from there, smoothly.
+            float armWeight = weight;
+            if (captureTime >= 0f && heldBones != null)
+            {
+                float curl = Mathf.SmoothStep(0f, 1f, (Time.time - captureTime) / Mathf.Max(0.02f, curlSeconds));
+                for (int i = 0; i < heldBones.Length; i++)
+                {
+                    if (heldBones[i] == null)
+                    {
+                        continue;
+                    }
+                    bool shoulder = i == 0 || i == 4;
+                    heldBones[i].localRotation = shoulder
+                        ? Quaternion.Slerp(heldRotations[i], heldBones[i].localRotation, curl) // shoulders settle back
+                        : heldRotations[i];
+                }
+                armWeight = curl;
+            }
             float armLength = Vector3.Distance(rightUpperArm.position, rightLowerArm.position) + Vector3.Distance(rightLowerArm.position, rightHand.position);
             // Both arms curled up to protect the ball (as in the reference): the ball (in his left hand) pulled in
             // tight to the middle of his chest, his right hand clamped over it, elbows tucked in to his sides.
@@ -47,9 +94,9 @@ public class TackledPose : MonoBehaviour
             Vector3 ballHand = chest - right * (0.05f * armLength);
             Vector3 coverHand = chest + forward * (0.12f * armLength) + right * (0.05f * armLength) + up * (0.05f * armLength);
             ManCoverageCB.SolveArm(leftUpperArm, leftLowerArm, leftHand, ballHand,
-                leftUpperArm.position + (-right * 0.35f - up * 0.9f - forward * 0.2f) * armLength, weight * tuck);
+                leftUpperArm.position + (-right * 0.35f - up * 0.9f - forward * 0.2f) * armLength, armWeight * tuck);
             ManCoverageCB.SolveArm(rightUpperArm, rightLowerArm, rightHand, coverHand,
-                rightUpperArm.position + (right * 0.35f - up * 0.9f - forward * 0.2f) * armLength, weight * Mathf.Max(tuck, brace));
+                rightUpperArm.position + (right * 0.35f - up * 0.9f - forward * 0.2f) * armLength, armWeight * Mathf.Max(tuck, brace));
         }
     }
 

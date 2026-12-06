@@ -41,10 +41,10 @@ public class ChaseDownTackle : MonoBehaviour
     public float hangLeanDegrees = 55f;
     [Tooltip("How flat he ends up lying across the runner's back (degrees from upright).")]
     public float onTopLeanDegrees = 82f;
-    [Tooltip("Where his chest first hits the runner (fraction of the runner's height: 0.58 = lower back / ribs, which keeps his own waist at or below the runner's waist in the dive; 0.72 = shoulders).")]
-    public float firstGrabHeight = 0.52f;
+    [Tooltip("Where his chest first hits the runner (fraction of the runner's height: 0.6 = lower chest / ribs - up on him, an assertive hit, with his own waist still about level with the runner's in the dive; 0.72 = shoulders).")]
+    public float firstGrabHeight = 0.6f;
     [Tooltip("Where he slides down to and locks his arms (fraction of the runner's height: 0.5 = waist).")]
-    public float waistHeight = 0.44f;
+    public float waistHeight = 0.5f;
     [Tooltip("How high the dive arcs (fraction of his height).")]
     public float diveHop = 0f;
 
@@ -267,6 +267,7 @@ public class ChaseDownTackle : MonoBehaviour
             {
                 runnerPose = runner.gameObject.AddComponent<TackledPose>();
             }
+            runnerPose.CaptureArms(); // his arms curl in from where they are now (no snap)
             AfterContactStep(); // the runner starts going down on this same frame
         }
     }
