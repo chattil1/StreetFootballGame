@@ -180,20 +180,24 @@ public class TackledPose : MonoBehaviour
             float coverWeight = armWeight * Mathf.Max(tuck, brace);
             // Elbows out to the side (never in towards his body), back towards his hips, lifted off the turf once down.
             Vector3 lift = Vector3.up * (0.5f * lying);
+            // Upper arms rolled to face the way their shoulders do BEFORE the arm is solved: rolling an upper arm
+            // about its length swings the forearm and hand round with it, so doing it afterwards (as before) threw the
+            // hands off the ball - that's what bent the forearms away from it.
+            MatchRoll(leftUpperArm, leftLowerArm, leftUpperArm.parent, gripWeight);
+            MatchRoll(rightUpperArm, rightLowerArm, rightUpperArm.parent, coverWeight);
             ManCoverageCB.SolveArm(leftUpperArm, leftLowerArm, leftHand, leftWrist,
                 leftUpperArm.position + (-bR * 1.0f - bU * 0.3f + lift) * armLength, gripWeight);
             ManCoverageCB.SolveArm(rightUpperArm, rightLowerArm, rightHand, rightWrist,
                 rightUpperArm.position + (bR * 1.0f - bU * 0.3f + lift) * armLength, coverWeight);
 
-            // Bone roll: upper arms face the way their shoulders do, forearms follow their upper arms.
-            MatchRoll(leftUpperArm, leftLowerArm, leftUpperArm.parent, gripWeight);
+            // Forearms follow their upper arms (rolling a forearm about its own length leaves the hand where it is).
             MatchRoll(leftLowerArm, leftHand, leftUpperArm, gripWeight);
-            MatchRoll(rightUpperArm, rightLowerArm, rightUpperArm.parent, coverWeight);
             MatchRoll(rightLowerArm, rightHand, rightUpperArm, coverWeight);
 
-            // Hands: fingers at the front nose; left palm facing right onto the ball, right palm facing left onto it.
-            OrientHand(leftHand, leftFinger, leftThumb, false ^ flipLeftPalm, ballAxis, sideR, gripWeight);
-            OrientHand(rightHand, rightFinger, rightThumb, true ^ flipRightPalm, ballAxis, -sideR, coverWeight);
+            // Hands: fingers converging on the front nose (the arms make a diamond round the ball), palms on its sides.
+            Vector3 nose = ballCenter + ballAxis * (0.075f * height);
+            OrientHand(leftHand, leftFinger, leftThumb, false ^ flipLeftPalm, (nose - leftHand.position).normalized, sideR, gripWeight);
+            OrientHand(rightHand, rightFinger, rightThumb, true ^ flipRightPalm, (nose - rightHand.position).normalized, -sideR, coverWeight);
 
             // The ball itself goes into the tuck (moving with his body from here on), from wherever it was in his hand.
             if (ball != null && ballMesh != null)
