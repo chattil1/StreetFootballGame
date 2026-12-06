@@ -261,15 +261,11 @@ public class ChaseDownTackle : MonoBehaviour
             runnerStartRotation = runnerBody.rotation;
             // Which way his chest faces relative to his root object (on this character the root faces backwards).
             runnerChestTurn = Quaternion.identity;
-            if (runnerAnimator != null && runnerAnimator.isHuman)
+            // (his facing from his feet - his toes point the way his chest does)
+            if (Vector3.Dot(TackledPose.ToesForward(runnerAnimator, runner.transform), runner.transform.forward) < 0f)
             {
-                Transform l = runnerAnimator.GetBoneTransform(HumanBodyBones.LeftUpperLeg), r = runnerAnimator.GetBoneTransform(HumanBodyBones.RightUpperLeg);
-                if (l != null && r != null && Vector3.Dot(r.position - l.position, runner.transform.right) < 0f)
-                {
-                    runnerChestTurn = Quaternion.AngleAxis(180f, Vector3.up);
-                }
+                runnerChestTurn = Quaternion.AngleAxis(180f, Vector3.up);
             }
-            runnerStartPivot = runnerBody.position;
             runner.BeginScriptedTackle();
             runnerBody.interpolation = RigidbodyInterpolation.None;
             runnerAnimatorSpeed = runnerAnimator != null ? runnerAnimator.speed : 1f;
