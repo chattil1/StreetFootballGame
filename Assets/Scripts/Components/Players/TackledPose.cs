@@ -28,9 +28,9 @@ public class TackledPose : MonoBehaviour
     [Tooltip("Once he's down: how far to his left the ball sits on the turf (0 = straight ahead of his head, so both hands reach its sides).")]
     public float ballSideWhenDown = 0f;
     [Header("Hands on the ball")]
-    [Tooltip("Turn on if his left palm ends up facing away from the ball.")]
+    [Tooltip("Turn on if his left thumb ends up under the ball instead of on top (palm facing away).")]
     public bool flipLeftPalm;
-    [Tooltip("Turn on if his right palm ends up facing away from the ball.")]
+    [Tooltip("Turn on if his right thumb ends up under the ball instead of on top (palm facing away).")]
     public bool flipRightPalm;
 
     [Tooltip("Seconds for his arms to curl up round the ball from wherever they were at the hit.")]
@@ -218,8 +218,14 @@ public class TackledPose : MonoBehaviour
 
             // Hands: fingers converging on the front nose (the arms make a diamond round the ball), palms on its sides.
             Vector3 nose = ballCenter + ballAxis * (0.075f * height);
-            OrientHand(leftHand, leftFinger, leftThumb, false ^ flipLeftPalm, (nose - leftHand.position).normalized, sideR, gripWeight);
-            OrientHand(rightHand, rightFinger, rightThumb, true ^ flipRightPalm, (nose - rightHand.position).normalized, -sideR, coverWeight);
+            // Each hand: fingers pointed at the nose, then rolled about that line so the thumb is on top of the ball
+            // (ball's up). With fingers forward and thumbs up, each palm ends up facing in onto the ball by itself,
+            // whatever this rig's bone axes are.
+            AimHand(leftHand, leftFinger, leftThumb, nose, flipLeftPalm ? -ballUp : ballUp, gripWeight);
+            AimHand(rightHand, rightFinger, rightThumb, nose, flipRightPalm ? -ballUp : ballUp, coverWeight);
+            // Where his palms actually are now (most of the way from the wrist to the knuckles).
+            Vector3 leftPalm = leftFinger != null ? Vector3.Lerp(leftHand.position, leftFinger.position, 0.6f) : leftHand.position;
+            Vector3 rightPalm = rightFinger != null ? Vector3.Lerp(rightHand.position, rightFinger.position, 0.6f) : rightHand.position;
 
             // The ball itself goes into the tuck (moving with his body from here on), from wherever it was in his hand.
             if (ball != null && ballMesh != null)
@@ -237,9 +243,40 @@ public class TackledPose : MonoBehaviour
                 Quaternion turn = Quaternion.Slerp(Quaternion.identity, Quaternion.FromToRotation(meshAxis, ballAxis), tuckWeight);
                 ball.rotation = turn * ball.rotation;
                 meshCenter = ballMesh.transform.TransformPoint(ballMesh.sharedMesh.bounds.center);
-                ball.position += Vector3.Lerp(Vector3.zero, ballCenter - meshCenter, tuckWeight);
+                // Held between his palms, wherever the arms actually got to (so it never floats free of his hands
+                // during the fall): centred between the two palms, nudged back along the ball so the palms sit on
+                // the middle of its sides.
+                Vector3 gripCenter = 0.5f * (leftPalm + rightPalm);
+                ball.position += Vector3.Lerp(Vector3.zero, gripCenter - meshCenter, tuckWeight);
             }
         }
+    }
+
+    /// <summary>Fingers (wrist to middle knuckle) aimed at a point, then the hand rolled about that line so the thumb points along thumbUp.</summary>
+    static void AimHand(Transform hand, Transform finger, Transform thumb, Vector3 aimAt, Vector3 thumbUp, float weight)
+    {
+        if (hand == null || finger == null || weight < 0.001f)
+        {
+            return;
+        }
+        Quaternion start = hand.rotation;
+        Vector3 fingers = finger.position - hand.position;
+        Vector3 want = aimAt - hand.position;
+        if (fingers.sqrMagnitude > 1e-10f && want.sqrMagnitude > 1e-10f)
+        {
+            hand.rotation = Quaternion.FromToRotation(fingers, want) * hand.rotation;
+        }
+        if (thumb != null)
+        {
+            Vector3 axis = (finger.position - hand.position).normalized;
+            Vector3 thumbNow = Vector3.ProjectOnPlane(thumb.position - hand.position, axis);
+            Vector3 thumbWant = Vector3.ProjectOnPlane(thumbUp, axis);
+            if (thumbNow.sqrMagnitude > 1e-10f && thumbWant.sqrMagnitude > 1e-10f)
+            {
+                hand.rotation = Quaternion.AngleAxis(Vector3.SignedAngle(thumbNow, thumbWant, axis), axis) * hand.rotation;
+            }
+        }
+        hand.rotation = Quaternion.Slerp(start, hand.rotation, weight);
     }
 
     /// <summary>The way his toes point (from each foot to its toes, averaged, flat on his root's up) - his facing.</summary>
