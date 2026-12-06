@@ -52,8 +52,8 @@ public class ChaseDownTackle : MonoBehaviour
     [Range(0.1f, 1f)] public float slideDownShare = 0.45f;
 
     [Header("Runner")]
-    [Tooltip("Most he's turned round (degrees), over the fall, to face the way he's driven to the ground (180 = always ends facing it).")]
-    public float maxTwistDegrees = 180f;
+    [Tooltip("Most he's turned round (degrees), over the fall, towards the way he's driven. Kept small so he goes down the way he was facing (sideways or backwards if he was hit from the front) instead of spinning round - a big turn is what made his shoulders look swapped.")]
+    public float maxTwistDegrees = 30f;
     [Tooltip("How fast the runner's legs keep going while he carries the tackler (share of his run animation speed at the end of the hang).")]
     [Range(0f, 1f)] public float runnerLegsKeepGoing = 0.7f;
     [Tooltip("How quickly the runner goes over at the hit (1 = steady fall, 3 = most of the way over while the tackler is still in the air, then easing onto the turf).")]
