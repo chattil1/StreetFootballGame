@@ -41,6 +41,11 @@ public class TackledPose : MonoBehaviour
     Transform[] heldBones;
     Quaternion[] heldRotations;
     float captureTime = -1f;
+    Vector3 leftHingeLocal, rightHingeLocal;   // which way each elbow bends, in its upper arm's own frame (zero = unknown)
+    Vector3 captureForward;
+    bool loggedTuck;
+    [Tooltip("Log one line describing the arms' tuck once he's down (for diagnosing).")]
+    public bool logTuck = true;
 
     Transform ball;
     MeshFilter ballMesh;
@@ -82,6 +87,10 @@ public class TackledPose : MonoBehaviour
             }
         }
         captureTime = Time.time;
+        leftHingeLocal = HingeLocal(leftUpperArm, leftLowerArm, leftHand);
+        rightHingeLocal = HingeLocal(rightUpperArm, rightLowerArm, rightHand);
+        captureForward = Vector3.ProjectOnPlane(transform.forward, Vector3.up);
+        loggedTuck = false;
     }
 
     /// <param name="legWeight">How much the legs follow the pose rather than his own stride (0..1).</param>
@@ -183,12 +192,19 @@ public class TackledPose : MonoBehaviour
             // Upper arms rolled to face the way their shoulders do BEFORE the arm is solved: rolling an upper arm
             // about its length swings the forearm and hand round with it, so doing it afterwards (as before) threw the
             // hands off the ball - that's what bent the forearms away from it.
-            MatchRoll(leftUpperArm, leftLowerArm, leftUpperArm.parent, gripWeight);
-            MatchRoll(rightUpperArm, rightLowerArm, rightUpperArm.parent, coverWeight);
-            ManCoverageCB.SolveArm(leftUpperArm, leftLowerArm, leftHand, leftWrist,
-                leftUpperArm.position + (-bR * 1.0f - bU * 0.3f + lift) * armLength, gripWeight);
-            ManCoverageCB.SolveArm(rightUpperArm, rightLowerArm, rightHand, rightWrist,
-                rightUpperArm.position + (bR * 1.0f - bU * 0.3f + lift) * armLength, coverWeight);
+            // (No longer rolling the upper arms to their shoulder bones' forward: on this rig the right side's bone
+            // axes are mirrored, so that roll could turn an arm half way round. The arm solver below keeps each
+            // elbow bending the way it bent at the hit.)
+            Vector3 leftHint = leftUpperArm.position + (-bR * 1.0f - bU * 0.3f + lift) * armLength;
+            Vector3 rightHint = rightUpperArm.position + (bR * 1.0f - bU * 0.3f + lift) * armLength;
+            ManCoverageCB.SolveArm(leftUpperArm, leftLowerArm, leftHand, leftWrist, leftHint, gripWeight);
+            ManCoverageCB.SolveArm(rightUpperArm, rightLowerArm, rightHand, rightWrist, rightHint, coverWeight);
+            // Elbow hinge: roll each upper arm about its length so the elbow opens towards the forearm the same way
+            // (in the arm's own frame) as it did at the hit - an elbow only bends one way. Without this the solver
+            // leaves the arm's roll to chance, and the forearm can bend "backwards", wrapping it round to the other side.
+            KeepHinge(leftUpperArm, leftLowerArm, leftHand, leftHingeLocal, gripWeight);
+            KeepHinge(rightUpperArm, rightLowerArm, rightHand, rightHingeLocal, coverWeight);
+            LogTuck(bR, bU, bF, shouldersMid, ballCenter, leftWrist, rightWrist, lying, height);
 
             // Forearms follow their upper arms (rolling a forearm about its own length leaves the hand where it is).
             MatchRoll(leftLowerArm, leftHand, leftUpperArm, gripWeight);
@@ -218,6 +234,70 @@ public class TackledPose : MonoBehaviour
                 ball.position += Vector3.Lerp(Vector3.zero, ballCenter - meshCenter, tuckWeight);
             }
         }
+    }
+
+    /// <summary>The direction the forearm bends away from the upper arm's line, in the upper arm's local frame (zero if the arm is nearly straight).</summary>
+    static Vector3 HingeLocal(Transform upper, Transform lower, Transform hand)
+    {
+        if (upper == null || lower == null || hand == null)
+        {
+            return Vector3.zero;
+        }
+        Vector3 axis = (lower.position - upper.position).normalized;
+        Vector3 bend = Vector3.ProjectOnPlane(hand.position - lower.position, axis);
+        if (bend.magnitude < 0.25f * Vector3.Distance(lower.position, hand.position))
+        {
+            return Vector3.zero; // straighter than ~15 degrees: no reliable hinge
+        }
+        return upper.InverseTransformDirection(bend.normalized);
+    }
+
+    /// <summary>
+    /// Rolls the upper arm about its length so the elbow bends the way it did at the hit, then re-aims the forearm
+    /// at the same wrist spot (so the hand stays where the solver put it).
+    /// </summary>
+    static void KeepHinge(Transform upper, Transform lower, Transform hand, Vector3 hingeLocal, float weight)
+    {
+        if (upper == null || lower == null || hand == null || hingeLocal == Vector3.zero || weight < 0.001f)
+        {
+            return;
+        }
+        Vector3 wrist = hand.position;
+        Vector3 axis = (lower.position - upper.position).normalized;
+        Vector3 wantBend = Vector3.ProjectOnPlane(wrist - lower.position, axis);
+        Vector3 hasBend = Vector3.ProjectOnPlane(upper.TransformDirection(hingeLocal), axis);
+        if (wantBend.sqrMagnitude < 1e-8f || hasBend.sqrMagnitude < 1e-8f)
+        {
+            return;
+        }
+        // Turn the arm's own "elbow opens this way" direction onto the way this pose needs it to open.
+        float angle = Vector3.SignedAngle(hasBend, wantBend, axis) * weight;
+        upper.rotation = Quaternion.AngleAxis(angle, axis) * upper.rotation;
+        // Re-aim the forearm at the wrist (rolling the upper arm swung it).
+        lower.rotation = Quaternion.FromToRotation(hand.position - lower.position, wrist - lower.position) * lower.rotation;
+    }
+
+    void LogTuck(Vector3 bR, Vector3 bU, Vector3 bF, Vector3 origin, Vector3 ballCenter, Vector3 leftTarget, Vector3 rightTarget, float lying, float height)
+    {
+        if (!logTuck || loggedTuck || captureTime < 0f || Time.time - captureTime < 1.2f)
+        {
+            return;
+        }
+        loggedTuck = true;
+        string P(Vector3 world)
+        {
+            Vector3 d = (world - origin) / Mathf.Max(1e-4f, height);
+            return $"(R {Vector3.Dot(d, bR):+0.00;-0.00}, U {Vector3.Dot(d, bU):+0.00;-0.00}, F {Vector3.Dot(d, bF):+0.00;-0.00})";
+        }
+        float Bend(Transform u, Transform l, Transform h) => Vector3.Angle(l.position - u.position, h.position - l.position);
+        Vector3 nowForward = Vector3.ProjectOnPlane(transform.forward, Vector3.up);
+        string twist = captureForward.sqrMagnitude > 1e-6f && nowForward.sqrMagnitude > 1e-6f
+            ? $"{Vector3.SignedAngle(captureForward, nowForward, Vector3.up):F0}" : "?";
+        Debug.Log("Tackle tuck (positions from mid-shoulders in fractions of height, along his own Right / Up (to the head) / Forward (chest)): " +
+                  $"lying {lying:F2}, body turned {twist} deg since the hit, bone-right vs root-right {Vector3.Dot(bR, transform.right):+0.00;-0.00}. " +
+                  $"Ball {P(ballCenter)}. " +
+                  $"LEFT shoulder {P(leftUpperArm.position)} elbow {P(leftLowerArm.position)} wrist {P(leftHand.position)} (target {P(leftTarget)}, off by {Vector3.Distance(leftHand.position, leftTarget) / height:F3}), bend {Bend(leftUpperArm, leftLowerArm, leftHand):F0} deg, hinge known {leftHingeLocal != Vector3.zero}. " +
+                  $"RIGHT shoulder {P(rightUpperArm.position)} elbow {P(rightLowerArm.position)} wrist {P(rightHand.position)} (target {P(rightTarget)}, off by {Vector3.Distance(rightHand.position, rightTarget) / height:F3}), bend {Bend(rightUpperArm, rightLowerArm, rightHand):F0} deg, hinge known {rightHingeLocal != Vector3.zero}.");
     }
 
     /// <summary>Rolls a bone about its own length so the given axis of it (a world vector from the bone) points as near to target as it can.</summary>
