@@ -24,9 +24,31 @@ public class TackledPose : MonoBehaviour
     Quaternion[] heldRotations;
     float captureTime = -1f;
 
-    /// <summary>Call at the moment of the hit, before anything re-poses him.</summary>
-    public void CaptureArms()
+    Transform ball;
+    MeshFilter ballMesh;
+    Vector3 ballLongAxisLocal = Vector3.forward;
+    Vector3 ballHeldLocalPosition;
+    Quaternion ballHeldLocalRotation;
+
+    /// <summary>Call at the moment of the hit, before anything re-poses him. The ball (if he has it) is tucked away.</summary>
+    public void CaptureArms(Transform heldBall = null)
     {
+        ball = heldBall;
+        if (ball != null)
+        {
+            ballMesh = ball.GetComponentInChildren<MeshFilter>();
+            if (ballMesh != null && ballMesh.sharedMesh != null)
+            {
+                Vector3 size = ballMesh.sharedMesh.bounds.size;
+                ballLongAxisLocal = size.x >= size.y && size.x >= size.z ? Vector3.right : (size.y >= size.z ? Vector3.up : Vector3.forward);
+            }
+            else
+            {
+                ballMesh = null;
+            }
+            ballHeldLocalPosition = ball.localPosition;
+            ballHeldLocalRotation = ball.localRotation;
+        }
         nextBoneSearch = 0f;
         if (!FindBones() || leftUpperArm == null || rightUpperArm == null)
         {
@@ -87,16 +109,39 @@ public class TackledPose : MonoBehaviour
                 armWeight = curl;
             }
             float armLength = Vector3.Distance(rightUpperArm.position, rightLowerArm.position) + Vector3.Distance(rightLowerArm.position, rightHand.position);
-            // Both arms curled up to protect the ball (as in the reference): the ball (in his left hand) pulled in
-            // tight to the middle of his chest, his right hand clamped over it, elbows tucked in to his sides.
-            Vector3 shoulders = 0.5f * (leftUpperArm.position + rightUpperArm.position);
-            Vector3 chest = shoulders - up * (0.35f * armLength) + forward * (0.3f * armLength);
-            Vector3 ballHand = chest - right * (0.05f * armLength);
-            Vector3 coverHand = chest + forward * (0.12f * armLength) + right * (0.05f * armLength) + up * (0.05f * armLength);
-            ManCoverageCB.SolveArm(leftUpperArm, leftLowerArm, leftHand, ballHand,
-                leftUpperArm.position + (-right * 0.35f - up * 0.9f - forward * 0.2f) * armLength, armWeight * tuck);
-            ManCoverageCB.SolveArm(rightUpperArm, rightLowerArm, rightHand, coverHand,
-                rightUpperArm.position + (right * 0.35f - up * 0.9f - forward * 0.2f) * armLength, armWeight * Mathf.Max(tuck, brace));
+            // Ball security (as in the reference): the ball tucked "high and tight" against his ribs on the left, its
+            // nose pointing forward and a little up; his left hand wrapped over the nose from the front, the forearm
+            // along the ball and the elbow pinning the back end to his side; his right hand covering the inside top.
+            Vector3 ballCenter = leftUpperArm.position - up * (0.5f * armLength) + forward * (0.22f * armLength) + right * (0.06f * armLength);
+            Vector3 ballAxis = (forward * 0.85f + up * 0.35f + right * 0.15f).normalized;
+            float ballHalf = 0.075f * height;   // ~0.14 m: half a football's length
+            float ballRadius = 0.045f * height; // ~0.085 m
+            Vector3 nose = ballCenter + ballAxis * ballHalf;
+            Vector3 gripWrist = nose - ballAxis * (0.07f * height) - right * (0.03f * height) + up * (0.01f * height);
+            Vector3 coverWrist = ballCenter + up * (ballRadius + 0.02f * height) + right * (0.05f * height) - ballAxis * (0.03f * height);
+            ManCoverageCB.SolveArm(leftUpperArm, leftLowerArm, leftHand, gripWrist,
+                leftUpperArm.position + (-forward * 0.7f - up * 0.8f - right * 0.15f) * armLength, armWeight * tuck);
+            ManCoverageCB.SolveArm(rightUpperArm, rightLowerArm, rightHand, coverWrist,
+                rightUpperArm.position + (right * 0.3f - up * 0.9f + forward * 0.1f) * armLength, armWeight * Mathf.Max(tuck, brace));
+
+            // The ball itself goes into the tuck (moving with his body from here on), from wherever it was in his hand.
+            if (ball != null && ballMesh != null)
+            {
+                // (from the grip it had in his hand at the hit each frame, so the move doesn't pile up)
+                ball.localPosition = ballHeldLocalPosition;
+                ball.localRotation = ballHeldLocalRotation;
+                Vector3 meshCenter = ballMesh.transform.TransformPoint(ballMesh.sharedMesh.bounds.center);
+                Vector3 meshAxis = ballMesh.transform.TransformDirection(ballLongAxisLocal).normalized;
+                if (Vector3.Dot(meshAxis, ballAxis) < 0f)
+                {
+                    meshAxis = -meshAxis; // either end can be the nose
+                }
+                float tuckWeight = armWeight * tuck;
+                Quaternion turn = Quaternion.Slerp(Quaternion.identity, Quaternion.FromToRotation(meshAxis, ballAxis), tuckWeight);
+                ball.rotation = turn * ball.rotation;
+                meshCenter = ballMesh.transform.TransformPoint(ballMesh.sharedMesh.bounds.center);
+                ball.position += Vector3.Lerp(Vector3.zero, ballCenter - meshCenter, tuckWeight);
+            }
         }
     }
 

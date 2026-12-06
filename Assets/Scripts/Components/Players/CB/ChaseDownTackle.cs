@@ -267,7 +267,7 @@ public class ChaseDownTackle : MonoBehaviour
             {
                 runnerPose = runner.gameObject.AddComponent<TackledPose>();
             }
-            runnerPose.CaptureArms(); // his arms curl in from where they are now (no snap)
+            runnerPose.CaptureArms(runner.caughtFootball != null ? runner.caughtFootball.transform : null); // arms curl in from where they are now (no snap), ball tucked
             AfterContactStep(); // the runner starts going down on this same frame
         }
     }
@@ -361,10 +361,12 @@ public class ChaseDownTackle : MonoBehaviour
         // (reaching in, hands about hip-width apart - not spread wide like a skydiver)
         Vector3 reachLeft = new Vector3(-0.11f * height, h + 0.03f * height, -0.04f * height);
         Vector3 reachRight = new Vector3(0.11f * height, h + 0.03f * height, -0.04f * height);
-        // Locked: hands clasped on the far side of him, just outside his body (his widest half-width, so they're
-        // round him whichever way he's turned) - held from the hit to the end.
-        Vector3 lockedLeft = new Vector3(-0.05f * height, h, 0.12f * height);
-        Vector3 lockedRight = new Vector3(0.05f * height, h, 0.12f * height);
+        // Locked round his waist: hands clasped round the front of his hips, wide enough to be outside his body;
+        // as he goes down onto his front they work round to his flanks (not through him into the turf), so the
+        // arms stay wrapped round the outside of his waist to the end.
+        float onFront = contact ? Ease((t - activeHang) / Mathf.Max(0.05f, activeFall)) : 0f;
+        Vector3 lockedLeft = Vector3.Lerp(new Vector3(-0.09f * height, h, 0.08f * height), new Vector3(-0.13f * height, h, 0.01f * height), onFront);
+        Vector3 lockedRight = Vector3.Lerp(new Vector3(0.09f * height, h, 0.08f * height), new Vector3(0.13f * height, h, 0.01f * height), onFront);
         // His arms are already closing round him as he arrives, and fully locked within a few hundredths of a
         // second of the hit.
         float closeFrom = 0.6f * impactAtDiveFraction;
