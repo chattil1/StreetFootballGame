@@ -14,6 +14,7 @@ public class TackledPose : MonoBehaviour
     Transform leftUpperLeg, leftLowerLeg, leftFoot, rightUpperLeg, rightLowerLeg, rightFoot;
     Transform leftUpperArm, leftLowerArm, leftHand, rightUpperArm, rightLowerArm, rightHand;
     float nextBoneSearch;
+    Transform leftFinger, leftThumb, rightFinger, rightThumb;
 
     [Header("Ball tuck (fractions of his height, from his left shoulder joint)")]
     [Tooltip("How far in front of the shoulder the ball's centre sits (more = further out from his chest).")]
@@ -117,23 +118,40 @@ public class TackledPose : MonoBehaviour
                 armWeight = curl;
             }
             float armLength = Vector3.Distance(rightUpperArm.position, rightLowerArm.position) + Vector3.Distance(rightLowerArm.position, rightHand.position);
+            // His chest's own axes, from his bones (shoulder to shoulder, hips to shoulders), not the root object's:
+            // with the root's axes the elbows could end up pointing in through his chest.
+            Vector3 shouldersMid = 0.5f * (leftUpperArm.position + rightUpperArm.position);
+            Vector3 hipsMid = leftUpperLeg != null && rightUpperLeg != null
+                ? 0.5f * (leftUpperLeg.position + rightUpperLeg.position) : transform.position + up * (0.5f * height);
+            Vector3 bR = (rightUpperArm.position - leftUpperArm.position).normalized;
+            Vector3 bU = Vector3.ProjectOnPlane(shouldersMid - hipsMid, bR).normalized;
+            Vector3 bF = Vector3.Cross(bR, bU);
+            if (Vector3.Dot(bF, forward) < 0f)
+            {
+                bF = -bF;
+            }
+
             // Ball security (as in the reference): the ball tucked "high and tight" against his ribs on the left, its
-            // nose pointing forward and a little up; his left hand wrapped over the nose from the front, the forearm
-            // along the ball and the elbow pinning the back end to his side; his right hand covering the inside top.
-            // (In front of his chest - his torso is about 0.09 of his height deep from the shoulder joints, plus the
-            // ball's own half-thickness - so the ball sits against his jersey, not half inside him.)
-            Vector3 ballCenter = leftUpperArm.position - up * (ballDrop * height) + forward * (ballForward * height) + right * (ballInward * height);
-            Vector3 ballAxis = (forward * 0.85f + up * 0.35f + right * 0.15f).normalized;
+            // nose pointing forward and a little up, out in front of his chest (not in it); his left forearm along
+            // the ball with the hand wrapped over the nose and the elbow back by his side pinning the back end; his
+            // right arm across the front of his chest, elbow out in front, hand over the inside top of the ball.
+            Vector3 ballCenter = leftUpperArm.position - bU * (ballDrop * height) + bF * (ballForward * height) + bR * (ballInward * height);
+            Vector3 ballAxis = (bF * 0.85f + bU * 0.35f + bR * 0.15f).normalized;
             float ballHalf = 0.075f * height;   // ~0.14 m: half a football's length
             float ballRadius = 0.045f * height; // ~0.085 m
             Vector3 nose = ballCenter + ballAxis * ballHalf;
-            Vector3 gripWrist = nose - ballAxis * (0.07f * height) - right * (0.03f * height) + up * (0.01f * height);
-            // Supporting hand over the inside top of the ball, out in front of his chest with the ball.
-            Vector3 coverWrist = ballCenter + up * (ballRadius + 0.02f * height) + right * (0.05f * height) + forward * (0.025f * height) - ballAxis * (0.03f * height);
+            Vector3 gripWrist = nose - ballAxis * (0.07f * height) - bR * (0.035f * height) + bU * (0.01f * height);
+            Vector3 coverWrist = ballCenter + bU * (ballRadius + 0.02f * height) + bR * (0.04f * height) + bF * (0.02f * height) - ballAxis * (0.03f * height);
+            float gripWeight = armWeight * tuck;
+            float coverWeight = armWeight * Mathf.Max(tuck, brace);
             ManCoverageCB.SolveArm(leftUpperArm, leftLowerArm, leftHand, gripWrist,
-                leftUpperArm.position + (-forward * 0.7f - up * 0.8f - right * 0.15f) * armLength, armWeight * tuck);
+                leftUpperArm.position + (-bR * 0.6f - bU * 0.8f - bF * 0.3f) * armLength, gripWeight);
             ManCoverageCB.SolveArm(rightUpperArm, rightLowerArm, rightHand, coverWrist,
-                rightUpperArm.position + (right * 0.55f - up * 0.6f + forward * 0.35f) * armLength, armWeight * Mathf.Max(tuck, brace)); // elbow out in front and to the side: room to bend over the ball
+                rightUpperArm.position + (bR * 0.7f - bU * 0.5f + bF * 0.45f) * armLength, coverWeight);
+
+            // Hands turned onto the ball: fingers along it towards the nose, palms against it.
+            OrientHand(leftHand, leftFinger, leftThumb, false, ballAxis, ProjectOff(ballCenter - gripWrist, ballAxis), gripWeight);
+            OrientHand(rightHand, rightFinger, rightThumb, true, ballAxis, ProjectOff(ballCenter - coverWrist, ballAxis), coverWeight);
 
             // The ball itself goes into the tuck (moving with his body from here on), from wherever it was in his hand.
             if (ball != null && ballMesh != null)
@@ -154,6 +172,44 @@ public class TackledPose : MonoBehaviour
                 ball.position += Vector3.Lerp(Vector3.zero, ballCenter - meshCenter, tuckWeight);
             }
         }
+    }
+
+    static Vector3 ProjectOff(Vector3 v, Vector3 axis)
+    {
+        Vector3 p = Vector3.ProjectOnPlane(v, axis);
+        return p.sqrMagnitude > 1e-8f ? p.normalized : Vector3.Cross(axis, Vector3.up).normalized;
+    }
+
+    /// <summary>
+    /// Turns the hand so its fingers point along wantFingers and its palm faces wantPalm (blended by weight). The
+    /// hand's own finger and palm directions are read from its bones (middle finger and thumb), so it works on any rig.
+    /// </summary>
+    static void OrientHand(Transform hand, Transform finger, Transform thumb, bool isRight, Vector3 wantFingers, Vector3 wantPalm, float weight)
+    {
+        if (hand == null || finger == null || thumb == null || weight < 0.001f)
+        {
+            return;
+        }
+        Vector3 fingers = finger.position - hand.position;
+        if (fingers.sqrMagnitude < 1e-10f)
+        {
+            return;
+        }
+        fingers.Normalize();
+        Vector3 thumbSide = Vector3.ProjectOnPlane(thumb.position - hand.position, fingers);
+        if (thumbSide.sqrMagnitude < 1e-10f)
+        {
+            return;
+        }
+        Vector3 palm = Vector3.Cross(fingers, thumbSide.normalized) * (isRight ? 1f : -1f);
+        Quaternion current = Quaternion.LookRotation(fingers, palm);
+        Vector3 wantPalmOff = Vector3.ProjectOnPlane(wantPalm, wantFingers);
+        if (wantPalmOff.sqrMagnitude < 1e-10f)
+        {
+            return;
+        }
+        Quaternion wanted = Quaternion.LookRotation(wantFingers, wantPalmOff);
+        hand.rotation = Quaternion.Slerp(Quaternion.identity, wanted * Quaternion.Inverse(current), weight) * hand.rotation;
     }
 
     void PoseLeg(Transform upper, Transform lower, Transform foot, float side, float bend, float weight, float height,
@@ -221,6 +277,10 @@ public class TackledPose : MonoBehaviour
             rightUpperArm = animator.GetBoneTransform(HumanBodyBones.RightUpperArm);
             rightLowerArm = animator.GetBoneTransform(HumanBodyBones.RightLowerArm);
             rightHand = animator.GetBoneTransform(HumanBodyBones.RightHand);
+            leftFinger = animator.GetBoneTransform(HumanBodyBones.LeftMiddleProximal);
+            leftThumb = animator.GetBoneTransform(HumanBodyBones.LeftThumbProximal);
+            rightFinger = animator.GetBoneTransform(HumanBodyBones.RightMiddleProximal);
+            rightThumb = animator.GetBoneTransform(HumanBodyBones.RightThumbProximal);
         }
         if (leftUpperLeg == null)
         {
