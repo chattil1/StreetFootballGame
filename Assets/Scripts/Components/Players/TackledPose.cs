@@ -19,10 +19,15 @@ public class TackledPose : MonoBehaviour
     [Header("Ball tuck (fractions of his height, from the middle of his shoulders)")]
     [Tooltip("How far in front of the shoulder the ball's centre sits (more = further out from his chest).")]
     public float ballForward = 0.22f;
-    [Tooltip("How far below the shoulder the ball's centre sits.")]
-    public float ballDrop = 0.2f;
-    [Tooltip("How far to his left of the middle of his chest the ball sits.")]
-    public float ballInward = 0f;
+    [Tooltip("How far below his shoulders (towards his waist) the ball's centre sits: small = up by his chest and neck.")]
+    public float ballDrop = 0.06f;
+    [Tooltip("How far to his left side the ball sits (room for it on the turf beside his chest when he's face down).")]
+    public float ballInward = 0.12f;
+    [Header("Hands on the ball")]
+    [Tooltip("Turn on if his left palm ends up facing away from the ball.")]
+    public bool flipLeftPalm;
+    [Tooltip("Turn on if his right palm ends up facing away from the ball.")]
+    public bool flipRightPalm;
 
     [Tooltip("Seconds for his arms to curl up round the ball from wherever they were at the hit.")]
     public float curlSeconds = 0.18f;
@@ -178,8 +183,10 @@ public class TackledPose : MonoBehaviour
             MatchRoll(rightLowerArm, rightHand, rightShoulder, coverWeight);
 
             // Hands: fingers up the ball, palms flat against its sides (left palm facing right, right palm facing left).
-            OrientHand(leftHand, leftFinger, leftThumb, false, ballUp, bR, gripWeight);
-            OrientHand(rightHand, rightFinger, rightThumb, true, ballUp, -bR, coverWeight);
+            // Hands: each hand's -up axis pointed up the ball, then turned about it so the palm faces the middle of
+            // the ball's side.
+            HandOnBall(leftHand, leftFinger, leftThumb, false ^ flipLeftPalm, ballUp, ballCenter, gripWeight);
+            HandOnBall(rightHand, rightFinger, rightThumb, true ^ flipRightPalm, ballUp, ballCenter, coverWeight);
 
             // The ball itself goes into the tuck (moving with his body from here on), from wherever it was in his hand.
             if (ball != null && ballMesh != null)
@@ -245,6 +252,31 @@ public class TackledPose : MonoBehaviour
             }
         }
         return found;
+    }
+
+    static void HandOnBall(Transform hand, Transform finger, Transform thumb, bool isRight, Vector3 ballUp, Vector3 ballCenter, float weight)
+    {
+        if (hand == null || weight < 0.001f)
+        {
+            return;
+        }
+        Quaternion start = hand.rotation;
+        // -up along the ball's up
+        hand.rotation = Quaternion.FromToRotation(-hand.up, ballUp) * hand.rotation;
+        // palm (from the finger and thumb bones) turned about that axis to face the ball's centre
+        if (finger != null && thumb != null)
+        {
+            Vector3 fingers = finger.position - hand.position;
+            Vector3 thumbSide = thumb.position - hand.position;
+            Vector3 palm = Vector3.Cross(fingers, thumbSide) * (isRight ? 1f : -1f);
+            Vector3 palmFlat = Vector3.ProjectOnPlane(palm, ballUp);
+            Vector3 toBall = Vector3.ProjectOnPlane(ballCenter - hand.position, ballUp);
+            if (palmFlat.sqrMagnitude > 1e-10f && toBall.sqrMagnitude > 1e-10f)
+            {
+                hand.rotation = Quaternion.AngleAxis(Vector3.SignedAngle(palmFlat, toBall, ballUp), ballUp) * hand.rotation;
+            }
+        }
+        hand.rotation = Quaternion.Slerp(start, hand.rotation, weight);
     }
 
     static Vector3 ProjectOff(Vector3 v, Vector3 axis)
