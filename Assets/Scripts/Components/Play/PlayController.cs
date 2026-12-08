@@ -357,7 +357,9 @@ public class PlayController : MonoBehaviour
                 + " z " + (Vector3.Dot(wr.transform.position - Los, Downfield) / Yard).ToString("0.0"));
             foreach (SkinnedMeshRenderer smr in wr.GetComponentsInChildren<SkinnedMeshRenderer>(true))
             {
-                report.Append("\n    " + smr.name + ": enabled=" + smr.enabled + " active=" + smr.gameObject.activeInHierarchy
+                report.Append("\n    " + smr.name + ": mesh=" + (smr.sharedMesh == null ? "NONE (destroyed)" : smr.sharedMesh.vertexCount + " verts")
+                    + " materials=" + smr.sharedMaterials.Length + (System.Array.IndexOf(smr.sharedMaterials, null) >= 0 ? " (some missing)" : "")
+                    + " enabled=" + smr.enabled + " active=" + smr.gameObject.activeInHierarchy
                     + " bounds center " + smr.bounds.center + " size " + smr.bounds.size + " visible=" + smr.isVisible);
             }
         }
@@ -440,14 +442,9 @@ public class PlayController : MonoBehaviour
         holder.SetActive(false);
         GameObject copy = Instantiate(template, holder.transform);
         copy.name = positionName;
-        foreach (MonoBehaviour script in copy.GetComponentsInChildren<MonoBehaviour>(true))
-        {
-            string ns = script.GetType().Namespace ?? "";
-            if (!ns.StartsWith("UMA"))
-            {
-                DestroyImmediate(script);
-            }
-        }
+        // (WRX is built by now: copy his body as it is, without UMA's scripts, which would rebuild the copy and in
+        // doing so destroy WRX's own mesh - see ManCoverageCB.StripScripts.)
+        ManCoverageCB.StripScripts(copy, !ManCoverageCB.IsBuilt(template));
         foreach (Transform part in copy.GetComponentsInChildren<Transform>(true))
         {
             if (part.CompareTag("Hand") || part.CompareTag("Cube"))

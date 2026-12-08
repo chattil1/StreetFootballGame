@@ -166,18 +166,12 @@ public class ManCoverageCB : MonoBehaviour
     /// </summary>
     public static ManCoverageCB CreateFromReceiver(GameObject receiver)
     {
+        bool built = IsBuilt(receiver);
         GameObject holder = new GameObject("CB spawn holder");
         holder.SetActive(false);
         GameObject copy = Instantiate(receiver, holder.transform);
         copy.name = "CB";
-        foreach (MonoBehaviour script in copy.GetComponentsInChildren<MonoBehaviour>(true))
-        {
-            string ns = script.GetType().Namespace ?? "";
-            if (!ns.StartsWith("UMA"))
-            {
-                DestroyImmediate(script);
-            }
-        }
+        StripScripts(copy, !built);
         foreach (Transform part in copy.GetComponentsInChildren<Transform>(true))
         {
             if (part.CompareTag("Hand") || part.CompareTag("Cube"))
@@ -199,6 +193,40 @@ public class ManCoverageCB : MonoBehaviour
         copy.transform.SetParent(null, true);
         Destroy(holder);
         return cb;
+    }
+
+    /// <summary>Whether UMA has already built this player's body (his skinned mesh exists).</summary>
+    internal static bool IsBuilt(GameObject player)
+    {
+        foreach (SkinnedMeshRenderer smr in player.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+        {
+            if (smr.sharedMesh != null)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Removes the scripts from a copy of a player (made while inactive, so none of them has started).
+    /// keepUMA: keep UMA's scripts, so the copy builds its own body. Only for a copy of a player UMA hasn't built
+    /// yet: a copy of a BUILT player shares his mesh, materials and textures, and when its UMA scripts rebuilt it,
+    /// UMA cleaned up "its old" mesh - the original player's - and the original turned invisible (WRX / WRB after the
+    /// full-team play copied them). Without UMA's scripts the copy just keeps the built body as it is.
+    /// </summary>
+    internal static void StripScripts(GameObject copy, bool keepUMA)
+    {
+        MonoBehaviour[] scripts = copy.GetComponentsInChildren<MonoBehaviour>(true);
+        // Last first: a script that needs another (RequireComponent) was usually added after it.
+        for (int i = scripts.Length - 1; i >= 0; i--)
+        {
+            string ns = scripts[i].GetType().Namespace ?? "";
+            if (!keepUMA || !ns.StartsWith("UMA"))
+            {
+                DestroyImmediate(scripts[i]);
+            }
+        }
     }
 
     void Start()
