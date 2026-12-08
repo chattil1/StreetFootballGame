@@ -4,9 +4,9 @@ using UnityEngine;
 /// <summary>
 /// The full-team play (11 on 11).
 ///
-///  1st A (picking the play): every player comes onto the field in the formation around the QB, who goes under
-///     center; the ball is on the ground at the line of scrimmage in the center's hand.
-///  2nd A: the snap. The ball goes back to the QB's hands, the receivers run their routes, the line pass-protects
+///  1st A (picking the play): every player comes onto the field in the formation around the QB, who is in the
+///     shotgun; the ball is on the ground at the line of scrimmage in the center's hand.
+///  2nd A: the snap. The ball is snapped back to the QB in the shotgun, the receivers run their routes, the line pass-protects
 ///     against a four-man rush, and the defense plays man-to-man (Cover 1: CBs on the outside WRs, the nickel on
 ///     the slot, the strong safety on the TE, a linebacker on the RB, the other linebacker spying the QB and the free
 ///     safety deep in the middle). The left stick runs the QB; X / B throw to WRX / WRB as before.
@@ -31,7 +31,11 @@ public class PlayController : MonoBehaviour
     enum State { PreSnap, Snapping, Live }
 
     [Tooltip("Seconds the snap takes to reach the QB's hands.")]
-    public float snapSeconds = 0.2f;
+    public float snapSeconds = 0.35f;
+    [Tooltip("Shotgun: yards the QB lines up behind the ball.")]
+    public float shotgunDepthYards = 5f;
+    [Tooltip("How high (yards) the shotgun snap arcs above the straight line to the QB's hands.")]
+    public float snapArcYards = 0.25f;
     [Tooltip("Show a coloured ring under each player (offense blue, defense red, QB yellow).")]
     public bool showRings = true;
 
@@ -162,11 +166,12 @@ public class PlayController : MonoBehaviour
         }
         Vector3 qbPosition = qb.transform.position;
         GroundY = qbPosition.y;
-        Vector3 forward = Vector3.ProjectOnPlane(qb.transform.forward, Vector3.up);
-        Downfield = forward.sqrMagnitude > 1e-4f ? forward.normalized : Vector3.forward;
-        Right = Vector3.Cross(Vector3.up, Downfield);
-        // QB under center: the ball (line of scrimmage) 1.2 yards in front of him.
-        Los = new Vector3(qbPosition.x, GroundY, qbPosition.z) + Downfield * (1.2f * Yard);
+        // The field runs along world Z: downfield is always Vector3.forward (towards the goal posts), whichever way
+        // the QB happens to be turned, so the line of scrimmage is square across the field.
+        Downfield = Vector3.forward;
+        Right = Vector3.right;
+        // Shotgun: the ball (line of scrimmage) shotgunDepthYards in front of the QB.
+        Los = new Vector3(qbPosition.x, GroundY, qbPosition.z) + Downfield * (shotgunDepthYards * Yard);
 
         GameObject template = qb.wrX;
         Vector3 up = Downfield, back = -Downfield;
@@ -179,7 +184,8 @@ public class PlayController : MonoBehaviour
         FieldPlayer rt = Spawn(template, "RT", true, 2.7f, -0.7f, up, 1.1f, 1.05f);
         FieldPlayer te = Spawn(template, "TE", true, 4.1f, -0.8f, up, 1.04f, 1.03f);
         FieldPlayer slot = Spawn(template, "Slot WR", true, 8.5f, -1.3f, up, 0.97f, 0.98f);
-        FieldPlayer rb = Spawn(template, "RB", true, 0f, -5.5f, up, 1.02f, 0.97f);
+        // RB beside the QB on his left (shotgun), crossing just in front of him to swing out to the right.
+        FieldPlayer rb = Spawn(template, "RB", true, -1.6f, -shotgunDepthYards, up, 1.02f, 0.97f);
 
         center.job = FieldPlayer.Job.Snapper;
         center.stanceHands = FieldPlayer.StanceHands.OnBall;
@@ -215,7 +221,8 @@ public class PlayController : MonoBehaviour
         rb.topSpeedMph = 18f;
         rb.stanceHands = FieldPlayer.StanceHands.OnKnees;
         SetStance(rb, 0.1f, 25f, 15f);
-        rb.route = Path(3f, -5.2f, 7f, -3.6f, 11f, -0.8f, 15f, 2.5f, 17f, 7f);   // swing to the right
+        rb.route = Path(-0.6f, -shotgunDepthYards + 0.8f, 1.5f, -shotgunDepthYards + 1f, 5f, -shotgunDepthYards + 1.3f,
+                        9f, -2.8f, 13f, -0.5f, 16f, 2.5f, 17.5f, 7f);   // in front of the QB, then swing out to the right
         rb.runOnYards = 6f;
 
         // The real receivers: X left (dig), Z far right (post, WRB).
@@ -224,7 +231,7 @@ public class PlayController : MonoBehaviour
         AddRouteAI(wrX, Path(-13.8f, 4f, -13.8f, 11.5f, -11.5f, 12.5f, 12f, 12.5f), 6f);   // dig
         AddRouteAI(wrB, Path(13.8f, 4f, 13.8f, 11.5f, 5f, 28f), 12f);                    // post
 
-        // QB under center (he stays where he is; the formation is built around him).
+        // QB in the shotgun (he stays where he is; the formation is built around him), square to the field.
         qb.transform.rotation = Quaternion.LookRotation(Downfield, Vector3.up);
         qbRunner = qb.GetComponent<QBRunner>();
         if (qbRunner == null)
@@ -526,12 +533,13 @@ public class PlayController : MonoBehaviour
             }
             else if (state == State.Snapping)
             {
-                // Back between the center's legs and up into the QB's hands.
+                // Shotgun snap: back between the center's legs and through the air, a little arc, into the QB's hands.
                 Vector3 to = ballParent != null ? ballParent.TransformPoint(ballLocalPosition) : qb.transform.position;
                 Quaternion toRotation = ballParent != null ? ballParent.rotation * ballLocalRotation : football.rotation;
                 float t = Mathf.Clamp01((Time.time - SnapTime) / Mathf.Max(0.02f, snapSeconds));
                 float s = Mathf.SmoothStep(0f, 1f, t);
-                football.SetPositionAndRotation(Vector3.Lerp(snapFrom, to, s), Quaternion.Slerp(snapFromRotation, toRotation, s));
+                Vector3 along = Vector3.Lerp(snapFrom, to, s) + Vector3.up * (snapArcYards * Yard * 4f * s * (1f - s));
+                football.SetPositionAndRotation(along, Quaternion.Slerp(snapFromRotation, toRotation, s));
                 if (t >= 1f)
                 {
                     if (ballParent != null)

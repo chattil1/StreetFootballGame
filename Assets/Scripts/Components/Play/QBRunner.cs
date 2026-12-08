@@ -8,7 +8,7 @@ using UnityEngine.InputSystem;
 /// WR's run animation (the QB's Animator switches to the WR's controller while he runs and back to his own when he
 /// stops or throws) and run arm swing, his other arm carrying the ball at his chest.
 ///
-/// Before the snap he's under center (crouched, hands under the center). Pressing a throw button stops him and
+/// Before the snap he's in the shotgun stance (knees bent, hands out in front for the snap). Pressing a throw button stops him and
 /// turns him to face the receiver for the throw. The camera follows him (same offset) until the ball is thrown.
 /// </summary>
 [DefaultExecutionOrder(50)]
@@ -173,18 +173,19 @@ public class QBRunner : MonoBehaviour
         {
             return;
         }
-        // Under center before the snap; out of it quickly as the ball comes back.
-        underCenter = play.Snapped ? Mathf.MoveTowards(underCenter, 0f, Time.deltaTime / 0.3f) : 1f;
+        // Shotgun stance before the snap (knees bent, hands out in front ready for the ball); he comes out of it once
+        // the snap is in his hands.
+        underCenter = play.Live ? Mathf.MoveTowards(underCenter, 0f, Time.deltaTime / 0.3f) : 1f;
         if (underCenter > 0.001f && !Throwing)
         {
-            body.Crouch(0.1f, underCenter);
-            body.BendSpine(22f, 12f, underCenter);
+            body.Crouch(0.06f, underCenter);
+            body.BendSpine(12f, 6f, underCenter);
             Vector3 forward = body.Forward, right = body.Right;
-            Vector3 hands = transform.position + forward * (0.3f * body.height) + Vector3.up * (0.46f * body.height);
+            Vector3 hands = transform.position + forward * (0.28f * body.height) + Vector3.up * (0.6f * body.height);
             for (int i = 0; i < 2; i++)
             {
                 float side = ProceduralBody.Side(i);
-                body.ReachArm(i, hands + right * (side * 0.035f * body.height), -forward * 0.2f + right * (side * 0.8f) - Vector3.up * 0.4f, underCenter);
+                body.ReachArm(i, hands + right * (side * 0.06f * body.height), -forward * 0.3f + right * (side * 0.8f) - Vector3.up * 0.5f, underCenter);
             }
         }
         if (usingRunController)
