@@ -173,9 +173,10 @@ public class QBRunner : MonoBehaviour
         {
             return;
         }
-        // Shotgun stance before the snap (knees bent, hands out in front ready for the ball); he comes out of it once
-        // the snap is in his hands.
-        underCenter = play.Live ? Mathf.MoveTowards(underCenter, 0f, Time.deltaTime / 0.3f) : 1f;
+        // Shotgun stance before the snap (knees bent, hands out in front ready for the ball).
+        // Out of the stance and back into his idle animation while the snap is in the air, so the ball arrives at
+        // his idle hold.
+        underCenter = play.Snapped ? Mathf.MoveTowards(underCenter, 0f, Time.deltaTime / Mathf.Max(0.05f, 0.8f * play.snapSeconds)) : 1f;
         if (underCenter > 0.001f && !Throwing)
         {
             body.Crouch(0.06f, underCenter);

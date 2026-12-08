@@ -34,8 +34,8 @@ public class PlayController : MonoBehaviour
     public float snapSeconds = 0.35f;
     [Tooltip("Shotgun: yards the QB lines up behind the ball.")]
     public float shotgunDepthYards = 5f;
-    [Tooltip("How high (yards) the shotgun snap arcs above the straight line to the QB's hands.")]
-    public float snapArcYards = 0.25f;
+    [Tooltip("Snap spin, turns per second about the ball's long axis.")]
+    public float snapSpinPerSecond = 2.5f;
     [Tooltip("Show a coloured ring under each player (offense blue, defense red, QB yellow).")]
     public bool showRings = true;
 
@@ -72,8 +72,12 @@ public class PlayController : MonoBehaviour
     Transform ballParent;
     Vector3 ballLocalPosition;
     Quaternion ballLocalRotation;
+    Vector3 ballLocalScale = Vector3.one;
+    Vector3 ballWorldScale = Vector3.one;
     Vector3 snapFrom;
-    Quaternion snapFromRotation;
+    Vector3 snapVelocity;
+    Vector3 snapAimedAt;
+    float snapGravity;
     Vector3 lastCarrierPosition;
     Transform lastCarrier;
     readonly List<(Transform player, Transform ring)> rings = new List<(Transform, Transform)>();
@@ -304,6 +308,8 @@ public class PlayController : MonoBehaviour
             ballParent = football.parent;
             ballLocalPosition = football.localPosition;
             ballLocalRotation = football.localRotation;
+            ballLocalScale = football.localScale;
+            ballWorldScale = football.lossyScale;
             football.SetParent(null, true);
             football.rotation = BallRestRotation();
             float halfHeight = 0.06f * Yard;
@@ -364,6 +370,21 @@ public class PlayController : MonoBehaviour
             }
         }
         Debug.Log(report.ToString());
+    }
+
+    /// <summary>Where the ball sits in the QB's hands (where it was before the formation), right now.</summary>
+    Vector3 BallHoldSpot()
+    {
+        return ballParent != null ? ballParent.TransformPoint(ballLocalPosition) : qb.transform.position + Vector3.up * (0.55f * Yard);
+    }
+
+    /// <summary>Keeps the ball its own size while it's off the QB (never scaled up or down).</summary>
+    void SetBallWorldScale()
+    {
+        if (football.parent == null)
+        {
+            football.localScale = ballWorldScale;
+        }
     }
 
     Quaternion BallRestRotation()
@@ -505,7 +526,13 @@ public class PlayController : MonoBehaviour
         if (football != null)
         {
             snapFrom = football.position;
-            snapFromRotation = football.rotation;
+            // The snap: the ball leaves the center's hand with one push (an impulse = a launch velocity) and flies under
+            // gravity (scaled to the players' size, like the passes), aimed so it arrives at the QB's hands - where
+            // the ball sat in his hands before the formation (his idle hold, at his chest / waist) - in snapSeconds.
+            snapGravity = Mathf.Abs(Physics.gravity.y) * UnitsPerMeter;
+            snapAimedAt = BallHoldSpot();
+            float T = Mathf.Max(0.05f, snapSeconds);
+            snapVelocity = (snapAimedAt - snapFrom - 0.5f * T * T * Vector3.down * snapGravity) / T;
         }
         PlayFlow.ShowBanner("HUT!");
     }
@@ -553,23 +580,36 @@ public class PlayController : MonoBehaviour
             if (state == State.PreSnap)
             {
                 football.SetPositionAndRotation(BallRestSpot, BallRestRotation());
+                SetBallWorldScale();
             }
             else if (state == State.Snapping)
             {
-                // Shotgun snap: back between the center's legs and through the air, a little arc, into the QB's hands.
-                Vector3 to = ballParent != null ? ballParent.TransformPoint(ballLocalPosition) : qb.transform.position;
-                Quaternion toRotation = ballParent != null ? ballParent.rotation * ballLocalRotation : football.rotation;
-                float t = Mathf.Clamp01((Time.time - SnapTime) / Mathf.Max(0.02f, snapSeconds));
-                float s = Mathf.SmoothStep(0f, 1f, t);
-                Vector3 along = Vector3.Lerp(snapFrom, to, s) + Vector3.up * (snapArcYards * Yard * 4f * s * (1f - s));
-                football.SetPositionAndRotation(along, Quaternion.Slerp(snapFromRotation, toRotation, s));
+                float T = Mathf.Max(0.05f, snapSeconds);
+                float time = Mathf.Min(Time.time - SnapTime, T);
+                float t = time / T;
+                // Free flight from the launch: p = p0 + v0 t + g t^2 / 2.
+                Vector3 velocity = snapVelocity + Vector3.down * (snapGravity * time);
+                Vector3 flight = snapFrom + snapVelocity * time + 0.5f * time * time * Vector3.down * snapGravity;
+                // His hands settle as he comes out of his stance into his idle hold: ease the small difference in
+                // over the flight so the ball lands exactly in them.
+                Vector3 hold = BallHoldSpot();
+                flight += (hold - snapAimedAt) * Mathf.SmoothStep(0f, 1f, t);
+                // Long axis (local X) along its flight, spinning about it; settling into his grip at the end.
+                Vector3 along = velocity.sqrMagnitude > 1e-6f ? velocity.normalized : Downfield;
+                Quaternion spinning = Quaternion.AngleAxis(360f * snapSpinPerSecond * time, along) * Quaternion.FromToRotation(Vector3.right, along);
+                Quaternion held = ballParent != null ? ballParent.rotation * ballLocalRotation : spinning;
+                Quaternion rotation = Quaternion.Slerp(spinning, held, Mathf.SmoothStep(0.7f, 1f, t));
+                football.SetPositionAndRotation(flight, rotation);
+                SetBallWorldScale();
                 if (t >= 1f)
                 {
+                    // In his hands: back on the QB exactly as it was (position, rotation and size).
                     if (ballParent != null)
                     {
                         football.SetParent(ballParent, false);
                         football.localPosition = ballLocalPosition;
                         football.localRotation = ballLocalRotation;
+                        football.localScale = ballLocalScale;
                     }
                     state = State.Live;
                 }
