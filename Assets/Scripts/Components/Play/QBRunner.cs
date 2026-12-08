@@ -38,6 +38,7 @@ public class QBRunner : MonoBehaviour
     Vector3 lastPosition;
     int ballArm = -2;
     float underCenter = 1f;
+    float groundY;
 
     public Vector3 Velocity => velocity;
 
@@ -50,6 +51,7 @@ public class QBRunner : MonoBehaviour
         qbRootMotion = animator != null && animator.applyRootMotion;
         body = new ProceduralBody(transform, animator);
         position = transform.position;
+        groundY = position.y;
         lastPosition = position;
         GameObject cam = GameObject.Find("Camera");
         cameraTransform = cam != null ? cam.transform : (Camera.main != null ? Camera.main.transform : null);
@@ -124,7 +126,7 @@ public class QBRunner : MonoBehaviour
             animator.SetBool("runningForward", velocity.magnitude > 0.08f * topSpeed);
         }
         position += velocity * dt;
-        position.y = play.GroundY;
+        position.y = groundY;
         transform.position = position;
     }
 

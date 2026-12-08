@@ -18,7 +18,7 @@ public class WRRouteAI : MonoBehaviour
     [Tooltip("Yards he keeps going past the last waypoint before pulling up.")]
     public float runOnYards = 15f;
     [Tooltip("Within this many yards of a waypoint he already heads for the next one (rounds the cut a little).")]
-    public float cutLeadYards = 1.2f;
+    public float cutLeadYards = 0.7f;
     [Tooltip("Seconds before the ball arrives that he reaches for it (holds Y).")]
     public float catchReachSeconds = 0.9f;
 

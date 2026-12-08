@@ -169,7 +169,9 @@ public class PlayController : MonoBehaviour
             UnitsPerMeter = Mathf.Max(1f, wrX.GetUnitsPerMeter());
         }
         Vector3 qbPosition = qb.transform.position;
-        GroundY = qbPosition.y;
+        // Ground level for the players: where WRX stands (a physics body resting on the field; the QB has no body
+        // and stands a little higher).
+        GroundY = wrX != null ? wrX.transform.position.y : qbPosition.y;
         // The field runs along world Z: downfield is always Vector3.forward (towards the goal posts), whichever way
         // the QB happens to be turned, so the line of scrimmage is square across the field.
         Downfield = Vector3.forward;
@@ -218,7 +220,7 @@ public class PlayController : MonoBehaviour
         slot.topSpeedMph = 19f;
         slot.stanceHands = FieldPlayer.StanceHands.OnKnees;
         SetStance(slot, 0.1f, 25f, 15f);
-        slot.route = Path(10.5f, 4.5f, 11f, 35f);                  // angle outside, then up the seam / fade
+        slot.route = Path(13.5f, 5f, 14f, 35f);                     // wheel: long outside diagonal, then up the sideline
         slot.runOnYards = 5f;
 
         rb.job = FieldPlayer.Job.Route;
@@ -232,8 +234,10 @@ public class PlayController : MonoBehaviour
         // The real receivers: X left (dig), Z far right (post, WRB).
         PlaceReceiver(wrX, -15f, -0.8f);
         PlaceReceiver(wrB, 15f, -1.3f);
-        AddRouteAI(wrX, Path(-13.8f, 4f, -13.8f, 11.5f, -11.5f, 12.5f, 12f, 12.5f), 6f);   // dig
-        AddRouteAI(wrB, Path(13.8f, 4f, 13.8f, 11.5f, 5f, 28f), 12f);                    // post
+        // Dig and post: a long inside diagonal off the snap (4 yards in over 5 deep), straight up to 12, then the
+        // break (dig flat across the middle, post at the goal posts).
+        AddRouteAI(wrX, Path(-11f, 5f, -11f, 11.5f, -9.5f, 12.5f, 12f, 12.5f), 6f);       // dig
+        AddRouteAI(wrB, Path(11f, 5f, 11f, 11.5f, 4f, 28f), 12f);                        // post
 
         // QB in the shotgun (he stays where he is; the formation is built around him), square to the field.
         qb.transform.rotation = Quaternion.LookRotation(Downfield, Vector3.up);
@@ -421,8 +425,9 @@ public class PlayController : MonoBehaviour
         {
             return;
         }
+        MatchPhysics(wr);
         Vector3 spot = Spot(x, z);
-        spot.y = wr.transform.position.y;
+        spot.y = Mathf.Max(wr.transform.position.y, GroundY);
         Quaternion facing = Quaternion.LookRotation(Downfield, Vector3.up);
         wr.transform.SetPositionAndRotation(spot, facing);
         Rigidbody body = wr.GetComponent<Rigidbody>();
@@ -439,6 +444,43 @@ public class PlayController : MonoBehaviour
         wr.aiControlled = true;
         wr.aiStick = Vector2.zero;
         wr.SetRouteSegments(new List<RouteSegment>()); // (the old moving-route hack: not used here)
+    }
+
+    /// <summary>
+    /// Makes a receiver a physics body like WRX: WRB had no collider, no gravity and a frozen height, so he never
+    /// touched the field, never counted as on the ground, and the WR's run code (which only runs a grounded WR) never
+    /// moved him. He gets a copy of WRX's capsule and WRX's Rigidbody settings.
+    /// </summary>
+    void MatchPhysics(WR wr)
+    {
+        if (wrX == null || wr == wrX)
+        {
+            return;
+        }
+        Rigidbody model = wrX.GetComponent<Rigidbody>();
+        Rigidbody body = wr.GetComponent<Rigidbody>();
+        if (model != null && body != null)
+        {
+            body.mass = model.mass;
+            body.drag = model.drag;
+            body.angularDrag = model.angularDrag;
+            body.useGravity = model.useGravity;
+            body.isKinematic = model.isKinematic;
+            body.constraints = model.constraints;
+            body.interpolation = model.interpolation;
+            body.collisionDetectionMode = model.collisionDetectionMode;
+        }
+        CapsuleCollider capsule = wrX.GetComponent<CapsuleCollider>();
+        if (capsule != null && wr.GetComponent<Collider>() == null)
+        {
+            CapsuleCollider copy = wr.gameObject.AddComponent<CapsuleCollider>();
+            copy.center = capsule.center;
+            copy.radius = capsule.radius;
+            copy.height = capsule.height;
+            copy.direction = capsule.direction;
+            copy.sharedMaterial = capsule.sharedMaterial;
+            // (same scale as WRX, so the same local sizes fit him)
+        }
     }
 
     void AddRouteAI(WR wr, List<Vector3> route, float runOnYards)
