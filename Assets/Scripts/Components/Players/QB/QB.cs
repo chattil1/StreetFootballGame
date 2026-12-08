@@ -233,6 +233,12 @@ public class QB : MonoBehaviour
         wrX.GetComponent<WR>().SetFootballInstance(football);
         wrB.GetComponent<WR>().SetFootballInstance(football);
         wrX.GetComponent<WR>().SetCanSetThrowTarget(true);
+        if (PlayController.Enabled)
+        {
+            // Full-team play: the left stick runs the QB (QBRunner), so WRX / WRB run their routes by themselves.
+            wrX.GetComponent<WR>().aiControlled = true;
+            wrB.GetComponent<WR>().aiControlled = true;
+        }
         playerInput = GetComponent<PlayerInput>();
         playerAnimator = GetComponent<Animator>();
         //throwAction = playerInput.actions["Throw"];
@@ -253,48 +259,14 @@ public class QB : MonoBehaviour
 
     private void OnPlay1Selected(InputAction.CallbackContext context)
     {
-        if (GameObject.Find(PlayBookName) != null && GameObject.Find(PlayBookName).activeSelf)
+        GameObject playbook = GameObject.Find(PlayBookName);
+        if (playbook != null && playbook.activeSelf)
         {
-            GameObject.Find(PlayBookName).SetActive(false);
-            if (gameObject.GetComponent<QB>() != null && gameObject.GetComponent<QB>().wrB != null && gameObject.GetComponent<QB>().wrB.GetComponent<WR>() != null && gameObject.GetComponent<QB>().wrB.GetComponent<WR>().GetRouteSegments() != null
-                && gameObject.GetComponent<QB>().wrB.GetComponent<WR>().GetRouteSegments().Count <= 0)
-            {
-                //GetComponent<QB>().wrB.GetComponent<WR>().GetRoute().routeParts
-                RouteSegment s1 = new RouteSegment
-                {
-                    startPosition = gameObject.GetComponent<QB>().wrB.transform.position,
-                    direction = new Vector3(1, 0, 1).normalized,
-                    runDistance = 3f * (2.6f)
-                };
-
-                RouteSegment s2 = new RouteSegment
-                {
-                    startPosition = gameObject.GetComponent<QB>().wrB.transform.position + (new Vector3(1, 0, 1).normalized * (3f * 2.6f)),
-                    direction = new Vector3(0, 0, 1).normalized,
-                    runDistance = 8f * (2.6f)
-                };
-
-                RouteSegment s3 = new RouteSegment
-                {
-                    startPosition = gameObject.GetComponent<QB>().wrB.transform.position + (new Vector3(1, 0, 1).normalized * (8f * 2.6f)),
-                    direction = new Vector3(1, 0, 0.01f).normalized,
-                    runDistance = 12f * (2.6f)
-                };
-
-                gameObject.GetComponent<QB>().wrB.GetComponent<WR>().SetRouteSegments(new List<RouteSegment>()
-                {
-                    s1,
-                    s2,
-                    s3
-                });
-
-                /*gameObject.GetComponent<QB>().wrB.GetComponent<WR>().SetRouteSegments(new List<RouteSegment>()
-                {
-                    s1
-                });*/
-            }
+            playbook.SetActive(false);
         }
-
+        // Full-team play (PlayController): 1st A sets up the formation with the ball in the center's hand, 2nd A
+        // snaps it. (The old WRB route - a straight-line slide - is replaced by the play's routes.)
+        PlayController.HandleA(this);
     }
 
     public void SetThrowingTargetPosition(Vector3 tPosition) {
@@ -1803,6 +1775,11 @@ public class QB : MonoBehaviour
     }
 
     private void OnThrowPerformed(InputAction.CallbackContext context) {
+        if (!PlayController.ThrowAllowed() || thrown)
+        {
+            return; // (full-team play: not until the snap is in his hands; one throw per play)
+        }
+        PlayController.BeforeThrow(wrX);
         wrPosition = wrX.transform.position;
         wrX.GetComponent<WR>().SetCanSetThrowTarget(true);
         playerAnimator.SetBool("isThrowing", true);
@@ -1815,6 +1792,11 @@ public class QB : MonoBehaviour
 
     private void OnThrowBPerformed(InputAction.CallbackContext context)
     {
+        if (!PlayController.ThrowAllowed() || thrown)
+        {
+            return; // (full-team play: not until the snap is in his hands; one throw per play)
+        }
+        PlayController.BeforeThrow(wrB);
         throwBPerformed = true;
         wrPosition = wrB.transform.position;
         wrB.GetComponent<WR>().SetCanSetThrowTarget(true);

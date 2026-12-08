@@ -224,12 +224,36 @@ public class ManCoverageCB : MonoBehaviour
         {
             baseAnimatorSpeed = animator.speed;
         }
+        LineUp();
+    }
+
+    /// <summary>Line up Start Cushion Yards off the receiver (downfield), a little inside, facing the QB. Called at the start, and again by the full-team play once the receiver is in his spot in the formation.</summary>
+    public void LineUp()
+    {
         if (coveredReceiver != null)
         {
-            // Line up off the receiver, a little inside.
+            if (qb == null)
+            {
+                qb = FindObjectOfType<QB>();
+            }
+            if (body == null)
+            {
+                body = GetComponent<Rigidbody>();
+            }
             Vector3 start = coveredReceiver.transform.position + downfield * (startCushionYards * Yard()) + InsideDirection() * (insideLeverageYards * Yard());
             transform.position = new Vector3(start.x, coveredReceiver.transform.position.y, start.z);
             transform.rotation = Quaternion.LookRotation(-downfield, Vector3.up); // facing the QB
+            if (body != null)
+            {
+                body.position = transform.position;
+                body.rotation = transform.rotation;
+                if (!body.isKinematic)
+                {
+                    body.velocity = Vector3.zero;
+                }
+            }
+            started = false;
+            history.Clear();
         }
         groundY = transform.position.y;
     }

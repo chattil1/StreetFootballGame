@@ -319,6 +319,48 @@ public class WR : MonoBehaviour
     Vector3 rightShoulderTargetPosition = new Vector3(0, 0, 0);
     private bool canSetThrowTarget = false;
 
+    /// <summary>Run by WRRouteAI instead of the controller: the left stick, R2, Y and L2 are ignored and
+    /// aiStick / aiRun / aiCatch are used instead (the left stick moves the QB).</summary>
+    [System.NonSerialized] public bool aiControlled = false;
+    /// <summary>Virtual left stick (x = world X, y = world Z), like the real one.</summary>
+    [System.NonSerialized] public Vector2 aiStick = Vector2.zero;
+    /// <summary>Virtual R2.</summary>
+    [System.NonSerialized] public bool aiRun = false;
+    /// <summary>Virtual Y (catch).</summary>
+    [System.NonSerialized] public bool aiCatch = false;
+    [Header("Computer control (full-team play)")]
+    [Tooltip("Computer control: how much faster than his normal acceleration he can redirect his run at a cut (1 = no faster).")]
+    public float aiCutAccelerationMultiplier = 3f;
+    private Vector2 lastAiStick = Vector2.zero;
+
+    /// <summary>The left stick: the controller's, or the virtual one when he's computer-controlled.</summary>
+    Vector2 ReadStick()
+    {
+        if (aiControlled)
+        {
+            return aiStick;
+        }
+        return playerInput != null ? playerInput.actions["Catch"].ReadValue<Vector2>() : Vector2.zero;
+    }
+
+    /// <summary>Computer control: copies the virtual buttons into the WR's button state (once per frame).</summary>
+    void ApplyAiInput()
+    {
+        rTriggerPressed = aiRun;
+        yButtonPressed = aiCatch;
+        l2TriggerPressed = false;
+        if (aiStick.sqrMagnitude > 0f)
+        {
+            onLeftAnalogStickTouched = true;
+        }
+        else if (lastAiStick.sqrMagnitude > 0f)
+        {
+            ResetCatchAim(); // (what letting go of the real stick does)
+            GetComponent<Animator>().SetBool("runningForward", false);
+        }
+        lastAiStick = aiStick;
+    }
+
     /*public class AxisValidation
     {
         public Axis sourceAxis { get; set; }
@@ -1044,6 +1086,10 @@ public class WR : MonoBehaviour
     // Update is called once per frame
     void Update()
     {
+        if (aiControlled)
+        {
+            ApplyAiInput();
+        }
 
         if (leftHand.Find("LeftPalmCatchArea") != null && leftHand.Find("LeftPalmCatchArea").GetChild(0) != null)
         {
@@ -1052,7 +1098,7 @@ public class WR : MonoBehaviour
         else {
             footballSpot = Vector3.zero;
         }
-        Vector2 movementInput = playerInput.actions["Catch"].ReadValue<Vector2>();
+        Vector2 movementInput = ReadStick();
         if ((movementInputFromLastFrame - movementInput).magnitude <= 0.05f && movementInput.magnitude > 0)
         {
             isLeftStickHeldInPlace = true;
@@ -1067,7 +1113,7 @@ public class WR : MonoBehaviour
         // Catching = Y + stick. With R2 the WR runs and turns to face the target; without R2 it stands and only
         // turns when the arm can't reach the target within its limits.
         isCatching = yButtonPressed && movementInput.magnitude > 0f;
-        //Vector2 movementInput = playerInput.actions["Catch"].ReadValue<Vector2>();
+        //Vector2 movementInput = ReadStick();
         // Run with R2 whether or not catch (Y) is held.
         bool canRun = rTriggerPressed && wrAlignedForRun && playerOnGround;
         bool canMoveAround = wrAlignedForRun && movementInput.magnitude > 0 && playerOnGround;
@@ -1775,6 +1821,10 @@ public class WR : MonoBehaviour
 
     private void OnCatch(InputAction.CallbackContext context)
     {
+        if (aiControlled)
+        {
+            return; // (computer-controlled: the controller drives the QB)
+        }
         //isLeftStickHeldInPlace = true;
         Vector2 val = context.ReadValue<Vector2>();
         Vector2 movementInput = context.ReadValue<Vector2>();
@@ -1784,19 +1834,35 @@ public class WR : MonoBehaviour
 
     private void OnYButtonPressed(InputAction.CallbackContext context)
     {
+        if (aiControlled)
+        {
+            return; // (computer-controlled: the controller drives the QB)
+        }
         yButtonPressed = true;
     }
     private void OnYButtonCanceled(InputAction.CallbackContext context)
     {
+        if (aiControlled)
+        {
+            return; // (computer-controlled: the controller drives the QB)
+        }
         yButtonPressed = false;
     }
 
     private void OnL2TriggerPressed(InputAction.CallbackContext context)
     {
+        if (aiControlled)
+        {
+            return; // (computer-controlled: the controller drives the QB)
+        }
         l2TriggerPressed = true;
     }
     private void OnL2TriggerCanceled(InputAction.CallbackContext context)
     {
+        if (aiControlled)
+        {
+            return; // (computer-controlled: the controller drives the QB)
+        }
        l2TriggerPressed = false;
     }
     private void OnTurn(InputAction.CallbackContext context)
@@ -1809,17 +1875,35 @@ public class WR : MonoBehaviour
     }
     private void OnRun(InputAction.CallbackContext context)
     {
+        if (aiControlled)
+        {
+            return; // (computer-controlled: the controller drives the QB)
+        }
         rTriggerPressed = context.ReadValueAsButton();
     }
 
     private void OnRunCanceled(InputAction.CallbackContext context)
     {
+        if (aiControlled)
+        {
+            return; // (computer-controlled: the controller drives the QB)
+        }
         rTriggerPressed = false;
         gameObject.GetComponent<Animator>().SetBool("runningForward", false);
         gameObject.GetComponent<Animator>().SetBool("runningLeft", false);
         gameObject.GetComponent<Animator>().SetBool("runningRight", false);
     }
     private void OnCatchCanceled(InputAction.CallbackContext context)
+    {
+        if (aiControlled)
+        {
+            return; // (computer-controlled: the controller drives the QB)
+        }
+        ResetCatchAim();
+    }
+
+    /// <summary>Letting go of the left stick: the catch aim starts over next time.</summary>
+    void ResetCatchAim()
     {
         aimSpeed = 0f;
         //yButtonPressed = false;
@@ -1876,7 +1960,7 @@ public class WR : MonoBehaviour
             rb.gameObject.transform.forward.z).normalized;*/
         Vector3 editedForward = rb.gameObject.transform.forward;
         //Vector3 editedForward = rb.gameObject.transform.forward;
-        Vector2 movementInput = playerInput.actions["Catch"].ReadValue<Vector2>();
+        Vector2 movementInput = ReadStick();
         //bool canRun = !timeOver && rTriggerPressed && wrAlignedForRun && !isCatching && playerOnGround;
         if (yButtonPressed)
         {
@@ -1895,7 +1979,14 @@ public class WR : MonoBehaviour
             // direction's (about 0), which fought gravity (floaty) and pushed him up whenever he leaned / pitched.
             runVelocity = Vector3.ProjectOnPlane(runVelocity, Vector3.up).normalized * runVelocity.magnitude;
             Vector3 currentHorizontalVelocity = Vector3.ProjectOnPlane(gameObject.GetComponent<Rigidbody>().velocity, Vector3.up);
-            Vector3 desiredVelocity = Vector3.MoveTowards(currentHorizontalVelocity, runVelocity, runAcceleration * Time.fixedDeltaTime);
+            // Computer control: he can redirect his run faster at a route's cut (the more he's turning, the faster).
+            float accelerationNow = runAcceleration;
+            if (aiControlled && currentHorizontalVelocity.sqrMagnitude > 1e-4f && runVelocity.sqrMagnitude > 1e-4f)
+            {
+                float turning = Mathf.Clamp01(Vector3.Angle(currentHorizontalVelocity, runVelocity) / 45f);
+                accelerationNow *= Mathf.Lerp(1f, Mathf.Max(1f, aiCutAccelerationMultiplier), turning);
+            }
+            Vector3 desiredVelocity = Vector3.MoveTowards(currentHorizontalVelocity, runVelocity, accelerationNow * Time.fixedDeltaTime);
             // The Rigidbody's Drag (0.6 on WRX) then takes ~1.2% of his speed off every step. At the old huge
             // acceleration that didn't matter, but at a real one (10 mph/s) drag ate almost all of it: he topped out
             // near 15 mph instead of ~19 and gained speed far slower than the throw's lead assumed (ball 2.5 m ahead
@@ -2100,7 +2191,7 @@ public class WR : MonoBehaviour
         Rigidbody body = GetComponent<Rigidbody>();
         Vector3 velocity = body != null ? Vector3.ProjectOnPlane(body.velocity, Vector3.up) : Vector3.zero;
         float speed = velocity.magnitude;
-        Vector2 stick = playerInput != null ? playerInput.actions["Catch"].ReadValue<Vector2>() : Vector2.zero;
+        Vector2 stick = ReadStick();
         bool running = rTriggerPressed && stick.magnitude > 0f;
         if (!running || speed >= targetSpeed || runAcceleration <= 0f)
         {
@@ -2644,7 +2735,7 @@ public class WR : MonoBehaviour
     /// </summary>
     public Vector3 GetLeftPalmCatchPosition()
     {
-        Vector2 stick = playerInput != null ? playerInput.actions["Catch"].ReadValue<Vector2>() : Vector2.zero;
+        Vector2 stick = ReadStick();
         Vector3 catchDirection = GetLeftArmCatchTarget(stick, l2TriggerPressed);
         return GetLeftPalmCatchPosition(catchDirection.sqrMagnitude > 1e-6f ? catchDirection : Vector3.up);
     }
@@ -3053,7 +3144,7 @@ public class WR : MonoBehaviour
                         int j = 0;
                     }
                     //RETRIEVE 3D VECTOR FOR 2D INPUT
-                    Vector2 movementInput = playerInput.actions["Catch"].ReadValue<Vector2>();
+                    Vector2 movementInput = ReadStick();
                     float analogInputAngle = GetLeverArmAngle(movementInput.normalized);
                     float zAxisOfRotationSign = movementInput.y >= 0 ? 1f : -1f;
                     Vector3 inputVector = DetermineInputVector3D(movementInput, zAxisOfRotationSign);
@@ -3780,7 +3871,7 @@ public class WR : MonoBehaviour
                     {
                         break;
                     }
-                    Vector3 postCatchRouteDirection = GetPostCatchRouteDirection(playerInput.actions["Catch"].ReadValue<Vector2>());
+                    Vector3 postCatchRouteDirection = GetPostCatchRouteDirection(ReadStick());
                     rootController = GetTransformController(BodyPart.root, Axis.forward, Axis.up, Axis.forward, transform, transform, leftHand, Vector2.zero, transform.forward, postCatchRouteDirection, Vector3.up, Vector3.forward, 30f * PerFrameAt60, "LeftArm", new PlaneViewModel() { });
                     rootRotation = rootController.AlignTransformAxis();
                     if (rootRotation[0].Value)
@@ -3800,7 +3891,7 @@ public class WR : MonoBehaviour
                         rootRotation = rootController.AlignTransformAxis();
                     }
                     /*if ((isLeftStickHeldInPlace || onLeftAnalogStickTouched) && playerOnGround) {
-                        Vector2 movementInput = playerInput.actions["Catch"].ReadValue<Vector2>();
+                        Vector2 movementInput = ReadStick();
                         rotationAmount = 60f * movementInput.magnitude;
                         Vector3 rootDirection = new Vector3(transform.forward.x, 0f, transform.forward.z).normalized;
                         Vector3 moveDir = throwTargetPosition - transform.position;
@@ -3824,7 +3915,7 @@ public class WR : MonoBehaviour
                     if ((isLeftStickHeldInPlace || onLeftAnalogStickTouched) && playerOnGround && !yButtonPressed)
                     {
                         //ALIGN ROOT TO ANALOG INPUT
-                        Vector2 movementInput = playerInput.actions["Catch"].ReadValue<Vector2>();
+                        Vector2 movementInput = ReadStick();
                         rotationAmount = 60f * movementInput.magnitude;
                         float originalRootDirectionAngle = GetLeverArmAngle(new Vector2(transform.forward.x, transform.forward.z).normalized);
                         float targetAngle = movementInput.x >= 0 ? originalRootDirectionAngle + -Mathf.Abs(rotationAmount) : originalRootDirectionAngle + Mathf.Abs(rotationAmount);

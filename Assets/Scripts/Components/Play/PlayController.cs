@@ -1,0 +1,567 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+/// <summary>
+/// The full-team play (11 on 11).
+///
+///  1st A (picking the play): every player comes onto the field in the formation around the QB, who goes under
+///     center; the ball is on the ground at the line of scrimmage in the center's hand.
+///  2nd A: the snap. The ball goes back to the QB's hands, the receivers run their routes, the line pass-protects
+///     against a four-man rush, and the defense plays man-to-man (Cover 1: CBs on the outside WRs, the nickel on
+///     the slot, the strong safety on the TE, a linebacker on the RB, the other linebacker spying the QB and the free
+///     safety deep in the middle). The left stick runs the QB; X / B throw to WRX / WRB as before.
+///
+/// The play (yards: x = right of the ball, z = downfield of the line of scrimmage):
+///   X (WRX), left, on the line:  inside stem, up to 12, dig across the middle.
+///   Slot, right:                 angle outside, then straight up the seam / fade.
+///   Z (WRB), far right:          inside stem, up to 12, post towards the middle.
+///   TE, right end of the line:   shallow cross to the left at about 5-6 yards.
+///   RB, behind the QB:           swing out to the right.
+///
+/// Players are copies of WRX's body (like the CB). The two outside receivers are the real WRX / WRB (so they can be
+/// thrown to and catch); the others are computer-run (FieldPlayer).
+/// </summary>
+[DefaultExecutionOrder(100)]
+public class PlayController : MonoBehaviour
+{
+    /// <summary>Off = the old play (no extra players, the stick runs WRX).</summary>
+    public static bool Enabled = true;
+    public static PlayController Instance { get; private set; }
+
+    enum State { PreSnap, Snapping, Live }
+
+    [Tooltip("Seconds the snap takes to reach the QB's hands.")]
+    public float snapSeconds = 0.2f;
+    [Tooltip("Show a coloured ring under each player (offense blue, defense red, QB yellow).")]
+    public bool showRings = true;
+
+    public QB qb { get; private set; }
+    public WR wrX { get; private set; }
+    public WR wrB { get; private set; }
+    public float UnitsPerMeter { get; private set; } = 33.5f;
+    public float Yard => UnitsPerMeter * 0.9144f;
+    public float GroundY { get; private set; }
+    /// <summary>The ball's spot on the line of scrimmage (on the ground).</summary>
+    public Vector3 Los { get; private set; }
+    public Vector3 Downfield { get; private set; } = Vector3.forward;
+    public Vector3 Right { get; private set; } = Vector3.right;
+    public Vector3 BallRestSpot { get; private set; }
+    public bool Snapped => state != State.PreSnap;
+    public bool Live => state == State.Live;
+    public float SnapTime { get; private set; }
+    public readonly List<Transform> Receivers = new List<Transform>();
+    public readonly List<FieldPlayer> Players = new List<FieldPlayer>();
+
+    // Cached each frame
+    public Transform BallCarrier { get; private set; }
+    public Vector3 CarrierVelocity { get; private set; }
+    public Vector3 QBVelocity => qbRunner != null ? qbRunner.Velocity : Vector3.zero;
+    public bool BallInFlight { get; private set; }
+    public Vector3 ThrowTarget { get; private set; }
+    public float ThrowTime { get; private set; }
+    public bool PlayOver { get; private set; }
+
+    State state = State.PreSnap;
+    float setupTime;
+    QBRunner qbRunner;
+    Transform football;
+    Transform ballParent;
+    Vector3 ballLocalPosition;
+    Quaternion ballLocalRotation;
+    Vector3 snapFrom;
+    Quaternion snapFromRotation;
+    Vector3 lastCarrierPosition;
+    Transform lastCarrier;
+    readonly List<(Transform player, Transform ring)> rings = new List<(Transform, Transform)>();
+
+    // -----------------------------------------------------------------------------------------------------------
+    // A button (from the QB's PressedPlay1)
+    // -----------------------------------------------------------------------------------------------------------
+
+    /// <summary>A pressed: 1st time sets up the formation, 2nd time snaps the ball.</summary>
+    public static void HandleA(QB qb)
+    {
+        if (!Enabled || qb == null)
+        {
+            return;
+        }
+        if (Instance == null)
+        {
+            GameObject go = new GameObject("PlayController");
+            Instance = go.AddComponent<PlayController>();
+            Instance.Setup(qb);
+            return;
+        }
+        if (Instance.state == State.PreSnap && Time.time - Instance.setupTime > 0.3f)
+        {
+            Instance.Snap();
+        }
+    }
+
+    /// <summary>Whether the QB may throw now: only once the snap is in his hands.</summary>
+    public static bool ThrowAllowed()
+    {
+        return !Enabled || (Instance != null && Instance.state == State.Live);
+    }
+
+    /// <summary>A throw button was pressed: stop the QB's run and turn him to the receiver.</summary>
+    public static void BeforeThrow(GameObject receiver)
+    {
+        if (Instance != null && Instance.qbRunner != null)
+        {
+            Instance.qbRunner.PrepareForThrow(receiver);
+        }
+    }
+
+    /// <summary>Whether WRX is computer-controlled (the full-team play has started).</summary>
+    public static bool ReceiversComputerControlled => Enabled && Instance != null;
+
+    void OnDestroy()
+    {
+        if (Instance == this)
+        {
+            Instance = null;
+        }
+        foreach (var r in rings)
+        {
+            if (r.ring != null)
+            {
+                Destroy(r.ring.gameObject);
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------------------------------------------------
+    // Formation
+    // -----------------------------------------------------------------------------------------------------------
+
+    Vector3 Spot(float xYards, float zYards)
+    {
+        return Los + Right * (xYards * Yard) + Downfield * (zYards * Yard);
+    }
+
+    List<Vector3> Path(params float[] xz)
+    {
+        List<Vector3> points = new List<Vector3>();
+        for (int i = 0; i + 1 < xz.Length; i += 2)
+        {
+            points.Add(Spot(xz[i], xz[i + 1]));
+        }
+        return points;
+    }
+
+    void Setup(QB qb)
+    {
+        this.qb = qb;
+        setupTime = Time.time;
+        wrX = qb.wrX != null ? qb.wrX.GetComponent<WR>() : null;
+        wrB = qb.wrB != null ? qb.wrB.GetComponent<WR>() : null;
+        if (wrX != null)
+        {
+            UnitsPerMeter = Mathf.Max(1f, wrX.GetUnitsPerMeter());
+        }
+        Vector3 qbPosition = qb.transform.position;
+        GroundY = qbPosition.y;
+        Vector3 forward = Vector3.ProjectOnPlane(qb.transform.forward, Vector3.up);
+        Downfield = forward.sqrMagnitude > 1e-4f ? forward.normalized : Vector3.forward;
+        Right = Vector3.Cross(Vector3.up, Downfield);
+        // QB under center: the ball (line of scrimmage) 1.2 yards in front of him.
+        Los = new Vector3(qbPosition.x, GroundY, qbPosition.z) + Downfield * (1.2f * Yard);
+
+        GameObject template = qb.wrX;
+        Vector3 up = Downfield, back = -Downfield;
+
+        // ---- Offense ----
+        FieldPlayer center = Spawn(template, "C", true, 0f, -0.5f, up, 1.08f, 1.03f);
+        FieldPlayer lg = Spawn(template, "LG", true, -1.35f, -0.6f, up, 1.1f, 1.04f);
+        FieldPlayer rg = Spawn(template, "RG", true, 1.35f, -0.6f, up, 1.1f, 1.04f);
+        FieldPlayer lt = Spawn(template, "LT", true, -2.7f, -0.7f, up, 1.1f, 1.05f);
+        FieldPlayer rt = Spawn(template, "RT", true, 2.7f, -0.7f, up, 1.1f, 1.05f);
+        FieldPlayer te = Spawn(template, "TE", true, 4.1f, -0.8f, up, 1.04f, 1.03f);
+        FieldPlayer slot = Spawn(template, "Slot WR", true, 8.5f, -1.3f, up, 0.97f, 0.98f);
+        FieldPlayer rb = Spawn(template, "RB", true, 0f, -5.5f, up, 1.02f, 0.97f);
+
+        center.job = FieldPlayer.Job.Snapper;
+        center.stanceHands = FieldPlayer.StanceHands.OnBall;
+        SetStance(center, 0.2f, 65f, 40f);
+        foreach (FieldPlayer ol in new[] { lg, rg, lt, rt })
+        {
+            ol.job = FieldPlayer.Job.PassBlock;
+            ol.stanceHands = FieldPlayer.StanceHands.ThreePoint;
+            SetStance(ol, 0.17f, 48f, 35f);
+            ol.topSpeedMph = 11f;
+        }
+        center.topSpeedMph = 11f;
+        lt.passSetDepthYards = rt.passSetDepthYards = 1.2f;
+        lt.passSetOutYards = rt.passSetOutYards = 0.5f;
+        lg.passSetDepthYards = rg.passSetDepthYards = 0.5f;
+        center.passSetDepthYards = 0.4f;
+
+        te.job = FieldPlayer.Job.Route;
+        te.topSpeedMph = 16.5f;
+        te.stanceHands = FieldPlayer.StanceHands.OnKnees;
+        SetStance(te, 0.13f, 32f, 20f);
+        te.route = Path(2.4f, 2.8f, 0.5f, 5.5f, -18f, 6.5f);       // shallow cross to the left
+        te.runOnYards = 4f;
+
+        slot.job = FieldPlayer.Job.Route;
+        slot.topSpeedMph = 19f;
+        slot.stanceHands = FieldPlayer.StanceHands.OnKnees;
+        SetStance(slot, 0.1f, 25f, 15f);
+        slot.route = Path(10.5f, 4.5f, 11f, 35f);                  // angle outside, then up the seam / fade
+        slot.runOnYards = 5f;
+
+        rb.job = FieldPlayer.Job.Route;
+        rb.topSpeedMph = 18f;
+        rb.stanceHands = FieldPlayer.StanceHands.OnKnees;
+        SetStance(rb, 0.1f, 25f, 15f);
+        rb.route = Path(3f, -5.2f, 7f, -3.6f, 11f, -0.8f, 15f, 2.5f, 17f, 7f);   // swing to the right
+        rb.runOnYards = 6f;
+
+        // The real receivers: X left (dig), Z far right (post, WRB).
+        PlaceReceiver(wrX, -15f, -0.8f);
+        PlaceReceiver(wrB, 15f, -1.3f);
+        AddRouteAI(wrX, Path(-13.8f, 4f, -13.8f, 11.5f, -11.5f, 12.5f, 12f, 12.5f), 6f);   // dig
+        AddRouteAI(wrB, Path(13.8f, 4f, 13.8f, 11.5f, 5f, 28f), 12f);                    // post
+
+        // QB under center (he stays where he is; the formation is built around him).
+        qb.transform.rotation = Quaternion.LookRotation(Downfield, Vector3.up);
+        qbRunner = qb.GetComponent<QBRunner>();
+        if (qbRunner == null)
+        {
+            qbRunner = qb.gameObject.AddComponent<QBRunner>();
+        }
+        Animator wrAnimator = qb.wrX.GetComponent<Animator>();
+        qbRunner.Init(qb, wrAnimator != null ? wrAnimator.runtimeAnimatorController : null);
+
+        // ---- Defense (Cover 1 man, four-man rush) ----
+        FieldPlayer deL = Spawn(template, "DE (L)", false, -3.6f, 0.9f, back, 1.1f, 1.05f);
+        FieldPlayer dtL = Spawn(template, "DT (L)", false, -0.8f, 0.9f, back, 1.14f, 1.04f);
+        FieldPlayer dtR = Spawn(template, "DT (R)", false, 1.9f, 0.9f, back, 1.14f, 1.04f);
+        FieldPlayer deR = Spawn(template, "DE (R)", false, 3.4f, 0.9f, back, 1.1f, 1.05f);
+        foreach (FieldPlayer dl in new[] { deL, dtL, dtR, deR })
+        {
+            dl.job = FieldPlayer.Job.PassRush;
+            dl.stanceHands = FieldPlayer.StanceHands.ThreePoint;
+            SetStance(dl, 0.2f, 58f, 40f);
+            dl.topSpeedMph = 14f;
+        }
+        Pair(lt, deL);
+        Pair(lg, dtL);
+        Pair(rg, dtR);
+        Pair(rt, deR);
+        center.opponent = dtL; // (helps the guard on the nose tackle)
+
+        FieldPlayer will = Spawn(template, "LB (Will)", false, -1.5f, 4.5f, back, 1.03f, 1.02f);
+        FieldPlayer mike = Spawn(template, "LB (Mike)", false, 1.5f, 5f, back, 1.04f, 1.02f);
+        FieldPlayer nickel = Spawn(template, "Nickel", false, 7.8f, 5f, back, 0.98f, 0.98f);
+        FieldPlayer ss = Spawn(template, "SS", false, 5f, 7f, back, 1f, 1f);
+        FieldPlayer fs = Spawn(template, "FS", false, 0f, 14f, back, 1f, 1f);
+        Cover(will, rb, 17f);
+        Cover(nickel, slot, 18.5f);
+        Cover(ss, te, 18f);
+        mike.job = FieldPlayer.Job.Spy;
+        mike.topSpeedMph = 17f;
+        mike.stanceHands = FieldPlayer.StanceHands.OnKnees;
+        SetStance(mike, 0.1f, 20f, 12f);
+        fs.job = FieldPlayer.Job.DeepZone;
+        fs.topSpeedMph = 19f;
+        fs.stanceHands = FieldPlayer.StanceHands.Hang;
+        SetStance(fs, 0.05f, 10f, 5f);
+
+        // CBs on the outside receivers (ManCoverageCB: they play the ball and make the tackle).
+        ManCoverageCB cbX = null, cbB = null;
+        foreach (ManCoverageCB cb in FindObjectsOfType<ManCoverageCB>())
+        {
+            if (cb.coveredReceiver == wrX && cbX == null) cbX = cb;
+            else if (cb.coveredReceiver == wrB && cbB == null) cbB = cb;
+        }
+        if (cbX == null && wrX != null) cbX = ManCoverageCB.CreateFromReceiver(wrX.gameObject);
+        if (cbB == null && wrB != null) cbB = ManCoverageCB.CreateFromReceiver(wrB.gameObject);
+        if (cbX != null) { cbX.name = "CB (on X)"; cbX.LineUp(); }
+        if (cbB != null) { cbB.name = "CB (on Z)"; }   // (lines up off WRB in its Start)
+
+        Receivers.Clear();
+        foreach (Transform r in new[] { wrX != null ? wrX.transform : null, wrB != null ? wrB.transform : null, slot.transform, te.transform, rb.transform })
+        {
+            if (r != null)
+            {
+                Receivers.Add(r);
+            }
+        }
+
+        // ---- The ball: on the ground at the line, in the center's hand ----
+        football = qb.football != null ? qb.football.transform : null;
+        if (football != null)
+        {
+            ballParent = football.parent;
+            ballLocalPosition = football.localPosition;
+            ballLocalRotation = football.localRotation;
+            football.SetParent(null, true);
+            football.rotation = BallRestRotation();
+            float halfHeight = 0.06f * Yard;
+            Renderer[] renderers = football.GetComponentsInChildren<Renderer>();
+            if (renderers.Length > 0)
+            {
+                Bounds b = renderers[0].bounds;
+                foreach (Renderer r in renderers) b.Encapsulate(r.bounds);
+                halfHeight = Mathf.Clamp(b.extents.y, 0.02f * Yard, 0.2f * Yard);
+            }
+            BallRestSpot = Los + Vector3.up * halfHeight;
+            football.position = BallRestSpot;
+        }
+        else
+        {
+            BallRestSpot = Los;
+        }
+
+        if (showRings)
+        {
+            foreach (FieldPlayer p in Players)
+            {
+                AddRing(p.transform, p.offense ? new Color(0.15f, 0.45f, 1f) : new Color(0.95f, 0.15f, 0.15f));
+            }
+            if (wrX != null) AddRing(wrX.transform, new Color(0.15f, 0.45f, 1f));
+            if (wrB != null) AddRing(wrB.transform, new Color(0.15f, 0.45f, 1f));
+            if (cbX != null) AddRing(cbX.transform, new Color(0.95f, 0.15f, 0.15f));
+            if (cbB != null) AddRing(cbB.transform, new Color(0.95f, 0.15f, 0.15f));
+            AddRing(qb.transform, new Color(1f, 0.85f, 0.1f));
+        }
+        PlayFlow.ShowBanner("PRESS A TO SNAP");
+        Debug.Log("PlayController: 11 on 11 set up. Line of scrimmage at " + Los + ", " + Yard.ToString("0.0") + " units per yard. Press A to snap.");
+    }
+
+    Quaternion BallRestRotation()
+    {
+        // The ball's long axis is its local X (the QB's throw lines X up with the throw): along the field.
+        return Quaternion.FromToRotation(Vector3.right, Downfield);
+    }
+
+    static void SetStance(FieldPlayer p, float crouch, float bend, float headUp)
+    {
+        p.stanceCrouch = crouch;
+        p.stanceBend = bend;
+        p.stanceHeadUp = headUp;
+    }
+
+    static void Pair(FieldPlayer blocker, FieldPlayer rusher)
+    {
+        blocker.opponent = rusher;
+        rusher.opponent = blocker;
+    }
+
+    static void Cover(FieldPlayer defender, FieldPlayer man, float topSpeedMph)
+    {
+        defender.job = FieldPlayer.Job.ManCover;
+        defender.manTarget = man.transform;
+        defender.topSpeedMph = topSpeedMph;
+        defender.stanceHands = FieldPlayer.StanceHands.OnKnees;
+        SetStance(defender, 0.1f, 20f, 12f);
+    }
+
+    void PlaceReceiver(WR wr, float x, float z)
+    {
+        if (wr == null)
+        {
+            return;
+        }
+        Vector3 spot = Spot(x, z);
+        spot.y = wr.transform.position.y;
+        Quaternion facing = Quaternion.LookRotation(Downfield, Vector3.up);
+        wr.transform.SetPositionAndRotation(spot, facing);
+        Rigidbody body = wr.GetComponent<Rigidbody>();
+        if (body != null)
+        {
+            body.position = spot;
+            body.rotation = facing;
+            if (!body.isKinematic)
+            {
+                body.velocity = Vector3.zero;
+                body.angularVelocity = Vector3.zero;
+            }
+        }
+        wr.aiControlled = true;
+        wr.aiStick = Vector2.zero;
+        wr.SetRouteSegments(new List<RouteSegment>()); // (the old moving-route hack: not used here)
+    }
+
+    void AddRouteAI(WR wr, List<Vector3> route, float runOnYards)
+    {
+        if (wr == null)
+        {
+            return;
+        }
+        WRRouteAI ai = wr.GetComponent<WRRouteAI>();
+        if (ai == null)
+        {
+            ai = wr.gameObject.AddComponent<WRRouteAI>();
+        }
+        ai.route = route;
+        ai.runOnYards = runOnYards;
+    }
+
+    /// <summary>A player made from a copy of the template's body (like ManCoverageCB.CreateFromReceiver), placed in the formation.</summary>
+    FieldPlayer Spawn(GameObject template, string positionName, bool offense, float x, float z, Vector3 facing, float widthScale, float heightScale)
+    {
+        GameObject holder = new GameObject("spawn holder");
+        holder.SetActive(false);
+        GameObject copy = Instantiate(template, holder.transform);
+        copy.name = positionName;
+        foreach (MonoBehaviour script in copy.GetComponentsInChildren<MonoBehaviour>(true))
+        {
+            string ns = script.GetType().Namespace ?? "";
+            if (!ns.StartsWith("UMA"))
+            {
+                DestroyImmediate(script);
+            }
+        }
+        foreach (Transform part in copy.GetComponentsInChildren<Transform>(true))
+        {
+            if (part.CompareTag("Hand") || part.CompareTag("Cube"))
+            {
+                part.tag = "Untagged";
+            }
+        }
+        foreach (MeshRenderer helper in copy.GetComponentsInChildren<MeshRenderer>(true))
+        {
+            helper.enabled = false; // the WR's catch-helper boxes (his body is a skinned mesh)
+        }
+        Vector3 scale = template.transform.localScale;
+        copy.transform.localScale = new Vector3(scale.x * widthScale, scale.y * heightScale, scale.z * widthScale);
+        FieldPlayer player = copy.AddComponent<FieldPlayer>();
+        player.positionName = positionName;
+        player.offense = offense;
+        copy.transform.SetParent(null, true);
+        Destroy(holder);
+        Vector3 spot = Spot(x, z);
+        spot.y = GroundY;
+        player.Place(spot, facing);
+        Players.Add(player);
+        return player;
+    }
+
+    void AddRing(Transform player, Color color)
+    {
+        GameObject ring = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+        ring.name = "Ring (" + player.name + ")";
+        Collider c = ring.GetComponent<Collider>();
+        if (c != null)
+        {
+            Destroy(c);
+        }
+        Renderer renderer = ring.GetComponent<Renderer>();
+        Shader shader = Shader.Find("Unlit/Color");
+        if (shader == null)
+        {
+            shader = Shader.Find("Standard");
+        }
+        Material material = new Material(shader) { color = color };
+        renderer.sharedMaterial = material;
+        renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        renderer.receiveShadows = false;
+        float diameter = 1.1f * Yard;
+        ring.transform.localScale = new Vector3(diameter, 0.15f, diameter); // (a cylinder is 2 units tall)
+        rings.Add((player, ring.transform));
+    }
+
+    // -----------------------------------------------------------------------------------------------------------
+    // Snap and the play
+    // -----------------------------------------------------------------------------------------------------------
+
+    void Snap()
+    {
+        state = State.Snapping;
+        SnapTime = Time.time;
+        if (football != null)
+        {
+            snapFrom = football.position;
+            snapFromRotation = football.rotation;
+        }
+        PlayFlow.ShowBanner("HUT!");
+    }
+
+    void Update()
+    {
+        if (qb == null)
+        {
+            return;
+        }
+        // Ball carrier: a receiver after the catch, the interceptor, or the QB once he's past the line.
+        Transform carrier = null;
+        if (wrX != null && wrX.caughtFootball != null) carrier = wrX.transform;
+        else if (wrB != null && wrB.caughtFootball != null) carrier = wrB.transform;
+        else if (qb.interceptedBy != null) carrier = qb.interceptedBy;
+        else if (Live && !qb.thrown && Vector3.Dot(qb.transform.position - Los, Downfield) > 0.5f * Yard) carrier = qb.transform;
+        if (carrier != null && carrier == lastCarrier && Time.deltaTime > 1e-5f)
+        {
+            CarrierVelocity = Vector3.ProjectOnPlane(carrier.position - lastCarrierPosition, Vector3.up) / Time.deltaTime;
+        }
+        else
+        {
+            CarrierVelocity = Vector3.zero;
+        }
+        lastCarrier = carrier;
+        lastCarrierPosition = carrier != null ? carrier.position : Vector3.zero;
+        BallCarrier = carrier;
+
+        BallInFlight = qb.GetBallInFlight() != null;
+        if (qb.thrown)
+        {
+            ThrowTarget = qb.GetThrowTarget();
+            ThrowTime = qb.GetTimeThrown();
+        }
+        bool caught = (wrX != null && wrX.caughtFootball != null) || (wrB != null && wrB.caughtFootball != null);
+        bool incomplete = qb.thrown && !caught && qb.interceptedBy == null && Time.time - qb.GetTimeThrown() > qb.GetTimeToCatch() + 0.75f;
+        bool tackled = FindObjectOfType<ChaseDownTackle>() != null && Time.time - SnapTime > 0.5f;
+        PlayOver = qb.interceptedBy != null || incomplete || tackled;
+    }
+
+    void LateUpdate()
+    {
+        if (football != null)
+        {
+            if (state == State.PreSnap)
+            {
+                football.SetPositionAndRotation(BallRestSpot, BallRestRotation());
+            }
+            else if (state == State.Snapping)
+            {
+                // Back between the center's legs and up into the QB's hands.
+                Vector3 to = ballParent != null ? ballParent.TransformPoint(ballLocalPosition) : qb.transform.position;
+                Quaternion toRotation = ballParent != null ? ballParent.rotation * ballLocalRotation : football.rotation;
+                float t = Mathf.Clamp01((Time.time - SnapTime) / Mathf.Max(0.02f, snapSeconds));
+                float s = Mathf.SmoothStep(0f, 1f, t);
+                football.SetPositionAndRotation(Vector3.Lerp(snapFrom, to, s), Quaternion.Slerp(snapFromRotation, toRotation, s));
+                if (t >= 1f)
+                {
+                    if (ballParent != null)
+                    {
+                        football.SetParent(ballParent, false);
+                        football.localPosition = ballLocalPosition;
+                        football.localRotation = ballLocalRotation;
+                    }
+                    state = State.Live;
+                }
+            }
+        }
+        else if (state == State.Snapping && Time.time - SnapTime >= snapSeconds)
+        {
+            state = State.Live;
+        }
+
+        foreach (var r in rings)
+        {
+            if (r.player == null || r.ring == null)
+            {
+                continue;
+            }
+            Vector3 p = r.player.position;
+            r.ring.position = new Vector3(p.x, GroundY + 0.2f, p.z);
+            bool show = r.player.gameObject.activeInHierarchy;
+            if (r.ring.gameObject.activeSelf != show)
+            {
+                r.ring.gameObject.SetActive(show);
+            }
+        }
+    }
+}

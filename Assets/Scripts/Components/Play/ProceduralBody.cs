@@ -1,0 +1,313 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+/// <summary>
+/// Procedural posing on top of a UMA player's animation, used by the full-team play (linemen in their stance, the
+/// center over the ball, the QB under center, run arm swing, blockers' hands on each other). Call the pose methods
+/// from LateUpdate, after the Animator has posed him, in this order: Crouch, BendSpine (+ head), arms.
+///
+/// Directions come from his feet (toes = forward) and sides from where his bones actually are, not from the root's
+/// axes or the bones' names (on this character the "Right" bones sit on the root's left).
+///
+/// Every turn / shift is undone before it's applied again if the Animator didn't overwrite the bone that frame, so
+/// nothing piles up frame after frame.
+/// </summary>
+public class ProceduralBody
+{
+    public readonly Transform root;
+    public readonly Animator animator;
+
+    public Transform hips, neck, head;
+    public readonly List<Transform> spine = new List<Transform>();
+    /// <summary>Arm chains: [0] = the one on his left (as he faces), [1] = on his right.</summary>
+    public readonly Transform[] upperArm = new Transform[2], foreArm = new Transform[2], hand = new Transform[2];
+    /// <summary>Leg chains: [0] = his left, [1] = his right.</summary>
+    public readonly Transform[] upLeg = new Transform[2], leg = new Transform[2], foot = new Transform[2];
+
+    public float height = 65f;
+    public float armLength = 20f;
+    public float legLength = 30f;
+    Vector3 forwardLocal = Vector3.forward;
+    bool found;
+    float nextSearch;
+
+    // Undo bookkeeping (see class summary).
+    readonly Dictionary<Transform, Quaternion> setRotation = new Dictionary<Transform, Quaternion>();
+    readonly Dictionary<Transform, Quaternion> beforeRotation = new Dictionary<Transform, Quaternion>();
+    Vector3 hipsSet, hipsBefore;
+    bool hipsTouched;
+
+    public ProceduralBody(Transform root, Animator animator)
+    {
+        this.root = root;
+        this.animator = animator;
+    }
+
+    /// <summary>Bones found (and still there: a UMA rebuild can replace the skeleton, then they're found again).</summary>
+    public bool Ready
+    {
+        get
+        {
+            if (found && (hips == null || hand[0] == null || hand[1] == null || foot[0] == null || foot[1] == null || spine.Count == 0 || spine[0] == null))
+            {
+                found = false;
+                setRotation.Clear();
+                beforeRotation.Clear();
+                hipsTouched = false;
+                nextSearch = 0f;
+            }
+            return found || TryFind();
+        }
+    }
+
+    /// <summary>His forward, from his toes (flat).</summary>
+    public Vector3 Forward
+    {
+        get
+        {
+            Vector3 f = Vector3.ProjectOnPlane(root.TransformDirection(forwardLocal), Vector3.up);
+            return f.sqrMagnitude > 1e-6f ? f.normalized : Vector3.ProjectOnPlane(root.forward, Vector3.up).normalized;
+        }
+    }
+
+    public Vector3 Right => Vector3.Cross(Vector3.up, Forward);
+
+    bool TryFind()
+    {
+        if (Time.time < nextSearch)
+        {
+            return false;
+        }
+        nextSearch = Time.time + 0.5f;
+        Dictionary<string, Transform> bones = new Dictionary<string, Transform>();
+        foreach (Transform t in root.GetComponentsInChildren<Transform>(true))
+        {
+            if (!bones.ContainsKey(t.name))
+            {
+                bones[t.name] = t;
+            }
+        }
+        Transform Get(string n) => bones.TryGetValue(n, out Transform t) ? t : null;
+        hips = Get("Hips");
+        neck = Get("Neck");
+        head = Get("Head");
+        spine.Clear();
+        foreach (string n in new[] { "LowerBack", "Spine", "Spine1" })
+        {
+            Transform b = Get(n);
+            if (b != null)
+            {
+                spine.Add(b);
+            }
+        }
+        Transform[] armA = { Get("LeftArm"), Get("LeftForeArm"), Get("LeftHand") };
+        Transform[] armB = { Get("RightArm"), Get("RightForeArm"), Get("RightHand") };
+        Transform[] legA = { Get("LeftUpLeg"), Get("LeftLeg"), Get("LeftFoot") };
+        Transform[] legB = { Get("RightUpLeg"), Get("RightLeg"), Get("RightFoot") };
+        if (hips == null || spine.Count == 0 || System.Array.IndexOf(armA, null) >= 0 || System.Array.IndexOf(armB, null) >= 0
+            || System.Array.IndexOf(legA, null) >= 0 || System.Array.IndexOf(legB, null) >= 0)
+        {
+            return false;
+        }
+        // Forward from the toes (falls back to the root's forward).
+        forwardLocal = root.InverseTransformDirection(TackledPose.ToesForward(animator, root));
+        Vector3 right = Right;
+        // Which chain is on which side, from where the bones are.
+        bool aIsLeft = Vector3.Dot(armA[0].position - armB[0].position, right) < 0f;
+        Transform[] leftArm = aIsLeft ? armA : armB, rightArm = aIsLeft ? armB : armA;
+        bool legAIsLeft = Vector3.Dot(legA[0].position - legB[0].position, right) < 0f;
+        Transform[] leftLeg = legAIsLeft ? legA : legB, rightLeg = legAIsLeft ? legB : legA;
+        for (int i = 0; i < 3; i++)
+        {
+            Transform[] arm = i == 0 ? upperArm : i == 1 ? foreArm : hand;
+            arm[0] = leftArm[i];
+            arm[1] = rightArm[i];
+            Transform[] l = i == 0 ? upLeg : i == 1 ? leg : foot;
+            l[0] = leftLeg[i];
+            l[1] = rightLeg[i];
+        }
+        height = global::QB.MeasurePlayerHeight(root.gameObject);
+        armLength = Vector3.Distance(upperArm[0].position, foreArm[0].position) + Vector3.Distance(foreArm[0].position, hand[0].position);
+        legLength = Vector3.Distance(upLeg[0].position, leg[0].position) + Vector3.Distance(leg[0].position, foot[0].position);
+        found = armLength > 1e-3f && legLength > 1e-3f;
+        return found;
+    }
+
+    /// <summary>Which arm (0 = his left, 1 = his right) a bone (e.g. a hand holding the ball) belongs to, or -1.</summary>
+    public int ArmOf(Transform bone)
+    {
+        for (Transform t = bone; t != null && t != root; t = t.parent)
+        {
+            for (int i = 0; i < 2; i++)
+            {
+                if (t == hand[i] || t == foreArm[i] || t == upperArm[i])
+                {
+                    return i;
+                }
+            }
+        }
+        return -1;
+    }
+
+    /// <summary>Applies a turn (world space) to a bone, once per frame per bone.</summary>
+    void Turn(Transform bone, Quaternion worldTurn)
+    {
+        if (setRotation.TryGetValue(bone, out Quaternion last) && Quaternion.Angle(bone.localRotation, last) < 0.01f)
+        {
+            bone.localRotation = beforeRotation[bone]; // the Animator left it alone: undo last frame's turn first
+        }
+        beforeRotation[bone] = bone.localRotation;
+        bone.rotation = worldTurn * bone.rotation;
+        setRotation[bone] = bone.localRotation;
+    }
+
+    /// <summary>
+    /// Lowers his hips by depth (fraction of his height) x weight and bends his knees (forward) so his feet stay
+    /// where the animation put them.
+    /// </summary>
+    public void Crouch(float depth, float weight)
+    {
+        if (!Ready)
+        {
+            return;
+        }
+        if (hipsTouched && (hips.localPosition - hipsSet).sqrMagnitude < 1e-10f)
+        {
+            hips.localPosition = hipsBefore;
+        }
+        hipsBefore = hips.localPosition;
+        hipsTouched = true;
+        float drop = depth * weight * height;
+        if (drop <= 1e-4f)
+        {
+            hipsSet = hips.localPosition;
+            return;
+        }
+        Vector3 footA = foot[0].position, footB = foot[1].position;
+        hips.position -= Vector3.up * drop;
+        hipsSet = hips.localPosition;
+        Vector3 forward = Forward;
+        for (int i = 0; i < 2; i++)
+        {
+            Vector3 target = i == 0 ? footA : footB;
+            Vector3 hint = leg[i].position + forward * legLength;
+            ManCoverageCB.SolveArm(upLeg[i], leg[i], foot[i], target, hint, 1f);
+        }
+    }
+
+    /// <summary>Bends him forward at the waist (degrees spread over the spine) and lifts his head by headUp degrees.</summary>
+    public void BendSpine(float degrees, float headUp, float weight)
+    {
+        if (!Ready || weight <= 0f)
+        {
+            return;
+        }
+        Vector3 right = Right;
+        float perBone = degrees * weight / spine.Count;
+        foreach (Transform bone in spine)
+        {
+            Turn(bone, Quaternion.AngleAxis(perBone, right));
+        }
+        if (neck != null && Mathf.Abs(headUp) > 0.01f)
+        {
+            Turn(neck, Quaternion.AngleAxis(-headUp * weight, right));
+        }
+    }
+
+    /// <summary>Two-bone IK: arm i's wrist to target, elbow towards elbowDirection (from the shoulder), blended by weight.</summary>
+    public void ReachArm(int i, Vector3 target, Vector3 elbowDirection, float weight)
+    {
+        if (!Ready || weight <= 0f)
+        {
+            return;
+        }
+        Vector3 hint = upperArm[i].position + elbowDirection.normalized * armLength;
+        ManCoverageCB.SolveArm(upperArm[i], foreArm[i], hand[i], target, hint, Mathf.Clamp01(weight));
+    }
+
+    /// <summary>Side sign of arm i: -1 for his left, +1 for his right.</summary>
+    public static float Side(int i) => i == 0 ? -1f : 1f;
+
+    /// <summary>Hand of arm i flat on the ground ahead of his shoulder (a three-point stance).</summary>
+    public void HandOnGround(int i, float groundY, float weight)
+    {
+        if (!Ready)
+        {
+            return;
+        }
+        Vector3 forward = Forward, right = Right;
+        Vector3 shoulder = upperArm[i].position;
+        Vector3 target = new Vector3(shoulder.x, groundY + 0.04f * height, shoulder.z) + forward * (0.1f * height) - right * (Side(i) * 0.02f * height);
+        ReachArm(i, target, -forward * 0.4f + right * (Side(i) * 0.6f) - Vector3.up * 0.2f, weight);
+    }
+
+    /// <summary>Hand of arm i resting just above his knee (a two-point stance).</summary>
+    public void HandOnKnee(int i, float weight)
+    {
+        if (!Ready)
+        {
+            return;
+        }
+        Vector3 forward = Forward, right = Right;
+        Vector3 target = leg[i].position + forward * (0.05f * height) + Vector3.up * (0.05f * height) + right * (Side(i) * 0.01f * height);
+        ReachArm(i, target, -forward * 0.3f + right * (Side(i) * 0.8f), weight);
+    }
+
+    /// <summary>
+    /// Run arm swing (like the WR's / CB's): elbows bent about 90 degrees, each hand swinging from the hip to chest
+    /// height opposite to the same-side leg (read from where his feet are in the run animation, so it's always in
+    /// step). running = 0 (standing: arms hang) .. 1 (full run). skipArm = an arm to leave alone (-1 = none).
+    /// </summary>
+    public void RunArms(float running, float weight, int skipArm = -1)
+    {
+        if (!Ready || weight <= 0.001f)
+        {
+            return;
+        }
+        Vector3 forward = Forward, right = Right, up = Vector3.up;
+        float stride = Mathf.Max(1e-3f, 0.3f * height);
+        float legSwing = Mathf.Clamp(Vector3.Dot(foot[1].position - foot[0].position, forward) / stride, -1f, 1f); // + = his right foot ahead
+        for (int i = 0; i < 2; i++)
+        {
+            if (i == skipArm)
+            {
+                continue;
+            }
+            float side = Side(i);
+            // Right arm forward when the left foot is ahead (and the reverse).
+            float s = (i == 1 ? -legSwing : legSwing) * running;
+            Vector3 shoulder = upperArm[i].position;
+            Vector3 handOffset = forward * (0.2f * running + 0.45f * s)
+                                 + up * (-0.75f + 0.15f * running + 0.25f * Mathf.Max(0f, s))
+                                 + right * (side * 0.15f);
+            Vector3 elbow = -forward * (0.3f + 0.7f * running) + right * (side * 0.35f) - up * 0.6f;
+            ReachArm(i, shoulder + handOffset * armLength, elbow, weight);
+        }
+    }
+
+    /// <summary>Both hands to a spot on another player (blocking: hands on his chest).</summary>
+    public void HandsOn(Vector3 spot, float weight)
+    {
+        if (!Ready || weight <= 0.001f)
+        {
+            return;
+        }
+        Vector3 right = Right, forward = Forward;
+        for (int i = 0; i < 2; i++)
+        {
+            float side = Side(i);
+            Vector3 target = spot + right * (side * 0.09f * height);
+            ReachArm(i, target, -forward * 0.2f + right * (side * 0.7f) - Vector3.up * 0.5f, weight);
+        }
+    }
+
+    /// <summary>Chest spot (for someone else's hands): between the shoulders, a little down.</summary>
+    public Vector3 Chest()
+    {
+        if (!Ready)
+        {
+            return root.position + Vector3.up * (0.7f * height);
+        }
+        return 0.5f * (upperArm[0].position + upperArm[1].position) - Vector3.up * (0.12f * height) + Forward * (0.08f * height);
+    }
+}
