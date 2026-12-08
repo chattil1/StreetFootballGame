@@ -334,8 +334,34 @@ public class PlayController : MonoBehaviour
             if (cbB != null) AddRing(cbB.transform, new Color(0.95f, 0.15f, 0.15f));
             AddRing(qb.transform, new Color(1f, 0.85f, 0.1f));
         }
+        StartCoroutine(LogReceivers());
         PlayFlow.ShowBanner("PRESS A TO SNAP");
         Debug.Log("PlayController: 11 on 11 set up. Line of scrimmage at " + Los + ", " + Yard.ToString("0.0") + " units per yard. Press A to snap.");
+    }
+
+    /// <summary>Diagnostic: a second after the formation is set, where WRX / WRB (and their drawn bodies) are.</summary>
+    System.Collections.IEnumerator LogReceivers()
+    {
+        yield return new WaitForSeconds(1f);
+        System.Text.StringBuilder report = new System.Text.StringBuilder("PlayController receivers check:");
+        foreach (WR wr in new[] { wrX, wrB })
+        {
+            if (wr == null)
+            {
+                continue;
+            }
+            Rigidbody body = wr.GetComponent<Rigidbody>();
+            report.Append("\n  " + wr.name + ": transform " + wr.transform.position + ", rotation " + wr.transform.eulerAngles
+                + (body != null ? ", body " + body.position + " kinematic=" + body.isKinematic + " velocity=" + body.velocity : ", no body")
+                + ", yards from the ball: x " + (Vector3.Dot(wr.transform.position - Los, Right) / Yard).ToString("0.0")
+                + " z " + (Vector3.Dot(wr.transform.position - Los, Downfield) / Yard).ToString("0.0"));
+            foreach (SkinnedMeshRenderer smr in wr.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+            {
+                report.Append("\n    " + smr.name + ": enabled=" + smr.enabled + " active=" + smr.gameObject.activeInHierarchy
+                    + " bounds center " + smr.bounds.center + " size " + smr.bounds.size + " visible=" + smr.isVisible);
+            }
+        }
+        Debug.Log(report.ToString());
     }
 
     Quaternion BallRestRotation()
