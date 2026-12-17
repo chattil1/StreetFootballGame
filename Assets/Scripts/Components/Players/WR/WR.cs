@@ -331,6 +331,8 @@ public class WR : MonoBehaviour
     [Header("Computer control (full-team play)")]
     [Tooltip("Computer control: how much faster than his normal acceleration he can redirect his run at a cut (1 = no faster).")]
     public float aiCutAccelerationMultiplier = 3f;
+    [Tooltip("Computer control: fraction of his speed he keeps through a 90-degree cut.")]
+    public float aiCutSpeedKeep = 0.6f;
     private Vector2 lastAiStick = Vector2.zero;
 
     /// <summary>The left stick: the controller's, or the virtual one when he's computer-controlled.</summary>
@@ -1983,8 +1985,11 @@ public class WR : MonoBehaviour
             float accelerationNow = runAcceleration;
             if (aiControlled && currentHorizontalVelocity.sqrMagnitude > 1e-4f && runVelocity.sqrMagnitude > 1e-4f)
             {
-                float turning = Mathf.Clamp01(Vector3.Angle(currentHorizontalVelocity, runVelocity) / 45f);
+                float cutAngle = Vector3.Angle(currentHorizontalVelocity, runVelocity);
+                float turning = Mathf.Clamp01(cutAngle / 45f);
                 accelerationNow *= Mathf.Lerp(1f, Mathf.Max(1f, aiCutAccelerationMultiplier), turning);
+                // Plant and go: through a hard cut he gives up some speed, then builds it back up.
+                runVelocity *= Mathf.Lerp(1f, Mathf.Clamp01(aiCutSpeedKeep), Mathf.Clamp01((cutAngle - 30f) / 60f));
             }
             Vector3 desiredVelocity = Vector3.MoveTowards(currentHorizontalVelocity, runVelocity, accelerationNow * Time.fixedDeltaTime);
             // The Rigidbody's Drag (0.6 on WRX) then takes ~1.2% of his speed off every step. At the old huge

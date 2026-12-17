@@ -60,8 +60,8 @@ public class FieldPlayer : MonoBehaviour
     Vector3 position;
     Vector3 startSpot;
     Quaternion stanceFacing;
-    int routeIndex;
-    Vector3 routeEnd;
+    List<Vector3> path;
+    int pathSegment;
     bool routeDone;
     bool coverStarted;
     float baseAnimatorSpeed = 1f;
@@ -139,6 +139,12 @@ public class FieldPlayer : MonoBehaviour
         if (want.magnitude < v.magnitude || turn > 20f)
         {
             accel *= 2.5f;
+        }
+        if (job == Job.Route && turn > 30f)
+        {
+            // A route's cut: plant and go - a sharp change of direction, giving up some speed through it.
+            accel = Acceleration * 8f;
+            want *= Mathf.Lerp(1f, 0.6f, Mathf.Clamp01((turn - 30f) / 60f));
         }
         v = Vector3.MoveTowards(v, want, accel * dt);
         Velocity = v;
@@ -290,33 +296,25 @@ public class FieldPlayer : MonoBehaviour
         {
             return Vector3.zero;
         }
-        while (routeIndex < route.Count)
+        Vector3 here = Flat(transform.position);
+        if (path == null)
         {
-            Vector3 target = route[routeIndex];
-            Vector3 toTarget = Flat(target - transform.position);
-            if (toTarget.magnitude < 0.6f * Yard)
+            path = new List<Vector3> { here };
+            foreach (Vector3 p in route)
             {
-                routeIndex++;
-                if (routeIndex >= route.Count)
-                {
-                    Vector3 lastDir = route.Count >= 2 ? Flat(route[route.Count - 1] - route[route.Count - 2]).normalized : play.Downfield;
-                    if (lastDir.sqrMagnitude < 1e-4f)
-                    {
-                        lastDir = play.Downfield;
-                    }
-                    routeEnd = target + lastDir * (runOnYards * Yard);
-                }
-                continue;
+                path.Add(Flat(p));
             }
-            return toTarget.normalized * TopSpeed;
+            Vector3 lastDir = (path[path.Count - 1] - path[path.Count - 2]).normalized;
+            path.Add(path[path.Count - 1] + lastDir * (runOnYards * Yard));
+            pathSegment = 1;
         }
-        Vector3 toEnd = Flat(routeEnd - transform.position);
-        if (toEnd.magnitude < 0.8f * Yard || OutOfBounds(play, transform.position))
+        Vector3 direction = RouteFollower.Steer(path, ref pathSegment, here, 0.3f * Yard, 1.2f * Yard, out bool finished);
+        if (finished || OutOfBounds(play, transform.position))
         {
             routeDone = true;
             return Vector3.zero;
         }
-        return toEnd.normalized * TopSpeed;
+        return direction * TopSpeed;
     }
 
     bool OutOfBounds(PlayController play, Vector3 p)

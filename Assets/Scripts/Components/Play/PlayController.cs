@@ -258,7 +258,7 @@ public class PlayController : MonoBehaviour
         // Dig and post: a long inside diagonal off the snap (4 yards in over 5 deep), straight up to 12, then the
         // break (dig flat across the middle, post at the goal posts).
         // (Spots and depths read off the play diagram: its green square is 10 yards from the center.)
-        AddRouteAI(wrX, Path(-7.3f, 4.3f, -7.3f, 11.3f, -6.3f, 12f, 1f, 12f), 8f);        // dig: inside diagonal, up to 12, in
+        AddRouteAI(wrX, Path(-7.3f, 4.3f, -7.3f, 12f, 1f, 12f), 8f);                      // dig: inside diagonal, up to 12, sharp cut in (forward -> right)
         AddRouteAI(wrB, Path(7.3f, 4f, 7.3f, 14f, 0.9f, 25.2f), 10f);                    // post: inside diagonal, up to 14, post
 
         // QB in the shotgun (he stays where he is; the formation is built around him), square to the field.
@@ -468,6 +468,8 @@ public class PlayController : MonoBehaviour
         }
         wr.aiControlled = true;
         wr.aiStick = Vector2.zero;
+        wr.aiCutAccelerationMultiplier = 8f; // sharp cuts (plant and go)
+        wr.aiCutSpeedKeep = 0.6f;
         wr.SetRouteSegments(new List<RouteSegment>()); // (the old moving-route hack: not used here)
     }
 
@@ -602,6 +604,56 @@ public class PlayController : MonoBehaviour
             snapVelocity = (snapAimedAt - snapFrom - 0.5f * T * T * Vector3.down * snapGravity) / T;
         }
         PlayFlow.ShowBanner("HUT!");
+        StartCoroutine(SnapCheck());
+    }
+
+    /// <summary>
+    /// Diagnostic for the first 1.5 s after the snap: how far / how fast the receivers have gone every quarter
+    /// second, and any slow frames (a frame over 80 ms), so a jump at the snap can be told apart from a hitch.
+    /// </summary>
+    System.Collections.IEnumerator SnapCheck()
+    {
+        var watch = new List<(string name, Transform t)>();
+        if (wrX != null) watch.Add(("WRX", wrX.transform));
+        if (wrB != null) watch.Add(("WRB", wrB.transform));
+        foreach (FieldPlayer p in Players)
+        {
+            if (p.offense && p.job == FieldPlayer.Job.Route) watch.Add((p.positionName, p.transform));
+        }
+        var start = new Dictionary<Transform, Vector3>();
+        var last = new Dictionary<Transform, Vector3>();
+        foreach (var w in watch) { start[w.t] = w.t.position; last[w.t] = w.t.position; }
+        System.Text.StringBuilder report = new System.Text.StringBuilder("Snap check (yards from where he lined up / speed over the last quarter second):");
+        float next = 0.25f;
+        int slowFrames = 0;
+        float worstFrame = 0f;
+        while (Time.time - SnapTime < 1.55f)
+        {
+            yield return null;
+            float dt = Time.unscaledDeltaTime;
+            if (dt > 0.08f)
+            {
+                slowFrames++;
+                worstFrame = Mathf.Max(worstFrame, dt);
+                report.Append($"\n  slow frame at {Time.time - SnapTime:F2} s: {dt * 1000f:F0} ms");
+            }
+            float since = Time.time - SnapTime;
+            if (since >= next)
+            {
+                report.Append($"\n  {since:F2} s:");
+                foreach (var w in watch)
+                {
+                    if (w.t == null) continue;
+                    float moved = Vector3.Distance(Vector3.ProjectOnPlane(w.t.position - start[w.t], Vector3.up), Vector3.zero) / Yard;
+                    float mph = Vector3.ProjectOnPlane(w.t.position - last[w.t], Vector3.up).magnitude / 0.25f / UnitsPerMeter * 2.237f;
+                    last[w.t] = w.t.position;
+                    report.Append($" {w.name} {moved:F1} yd {mph:F0} mph;");
+                }
+                next += 0.25f;
+            }
+        }
+        report.Append($"\n  slow frames: {slowFrames} (worst {worstFrame * 1000f:F0} ms). Frame rate now {1f / Mathf.Max(1e-4f, Time.smoothDeltaTime):F0} fps.");
+        Debug.Log(report.ToString());
     }
 
     void Update()
