@@ -262,9 +262,17 @@ public class QB : MonoBehaviour
         GameObject playbook = GameObject.Find(PlayBookName);
         if (playbook != null && playbook.activeSelf)
         {
+            // 1st A: just closes the play screen (the team is lined up); the next A snaps the ball.
             playbook.SetActive(false);
+            PlayController.EnsureSetUp(this);
+            if (PlayController.Enabled)
+            {
+                PlayFlow.ShowBanner("PRESS A TO SNAP");
+            }
+            return;
         }
-        // Full-team play (PlayController): the team is lined up with the ball in the center's hand; A snaps it. (The old WRB route - a straight-line slide - is replaced by the play's routes.)
+        // Full-team play (PlayController): the team is lined up with the ball in the center's hand; with the play
+        // screen closed, A snaps it. (The old WRB route - a straight-line slide - is replaced by the play's routes.)
         PlayController.HandleA(this);
     }
 

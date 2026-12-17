@@ -6,7 +6,7 @@ using UnityEngine;
 ///
 ///  At the start (once the players are built): every player comes onto the field in the formation around the QB,
 ///     who is in the shotgun; the ball is on the ground at the line of scrimmage in the center's hand.
-///  A: the snap. The ball is snapped back to the QB in the shotgun, the receivers run their routes, the line pass-protects
+///  1st A closes the play screen. 2nd A: the snap. The ball is snapped back to the QB in the shotgun, the receivers run their routes, the line pass-protects
 ///     against a four-man rush, and the defense plays man-to-man (Cover 1: CBs on the outside WRs, the nickel on
 ///     the slot, the strong safety on the TE, a linebacker on the RB, the other linebacker spying the QB and the free
 ///     safety deep in the middle). The left stick runs the QB; X / B throw to WRX / WRB as before.
@@ -110,7 +110,7 @@ public class PlayController : MonoBehaviour
         Instance.Setup(qb);
     }
 
-    /// <summary>A pressed: snaps the ball (the team is already lined up; if not yet, it lines up first).</summary>
+    /// <summary>A pressed with the play screen closed: snaps the ball (the team is already lined up; if not yet, it lines up first).</summary>
     public static void HandleA(QB qb)
     {
         if (!Enabled || qb == null)
@@ -367,7 +367,10 @@ public class PlayController : MonoBehaviour
             AddRing(qb.transform, new Color(1f, 0.85f, 0.1f));
         }
         StartCoroutine(LogReceivers());
-        PlayFlow.ShowBanner("PRESS A TO SNAP");
+        if (GameObject.Find("Playbook_Canvas") == null)
+        {
+            PlayFlow.ShowBanner("PRESS A TO SNAP");
+        }
         Debug.Log("PlayController: 11 on 11 set up. Line of scrimmage at " + Los + ", " + Yard.ToString("0.0") + " units per yard. Press A to snap.");
     }
 
