@@ -4,9 +4,9 @@ using UnityEngine;
 /// <summary>
 /// The full-team play (11 on 11).
 ///
-///  1st A (picking the play): every player comes onto the field in the formation around the QB, who is in the
-///     shotgun; the ball is on the ground at the line of scrimmage in the center's hand.
-///  2nd A: the snap. The ball is snapped back to the QB in the shotgun, the receivers run their routes, the line pass-protects
+///  At the start (once the players are built): every player comes onto the field in the formation around the QB,
+///     who is in the shotgun; the ball is on the ground at the line of scrimmage in the center's hand.
+///  A: the snap. The ball is snapped back to the QB in the shotgun, the receivers run their routes, the line pass-protects
 ///     against a four-man rush, and the defense plays man-to-man (Cover 1: CBs on the outside WRs, the nickel on
 ///     the slot, the strong safety on the TE, a linebacker on the RB, the other linebacker spying the QB and the free
 ///     safety deep in the middle). The left stick runs the QB; X / B throw to WRX / WRB as before.
@@ -86,7 +86,31 @@ public class PlayController : MonoBehaviour
     // A button (from the QB's PressedPlay1)
     // -----------------------------------------------------------------------------------------------------------
 
-    /// <summary>A pressed: 1st time sets up the formation, 2nd time snaps the ball.</summary>
+    /// <summary>
+    /// Called every frame by the QB: as soon as the QB, WRX and WRB are built (and WRX has settled on the field),
+    /// the whole team lines up, the ball in the center's hand, waiting for A.
+    /// </summary>
+    public static void EnsureSetUp(QB qb)
+    {
+        if (!Enabled || qb == null || Instance != null || qb.wrX == null || qb.wrB == null)
+        {
+            return;
+        }
+        if (Time.timeSinceLevelLoad < 0.75f || !ManCoverageCB.IsBuilt(qb.gameObject) || !ManCoverageCB.IsBuilt(qb.wrX) || !ManCoverageCB.IsBuilt(qb.wrB))
+        {
+            return;
+        }
+        Create(qb);
+    }
+
+    static void Create(QB qb)
+    {
+        GameObject go = new GameObject("PlayController");
+        Instance = go.AddComponent<PlayController>();
+        Instance.Setup(qb);
+    }
+
+    /// <summary>A pressed: snaps the ball (the team is already lined up; if not yet, it lines up first).</summary>
     public static void HandleA(QB qb)
     {
         if (!Enabled || qb == null)
@@ -95,12 +119,9 @@ public class PlayController : MonoBehaviour
         }
         if (Instance == null)
         {
-            GameObject go = new GameObject("PlayController");
-            Instance = go.AddComponent<PlayController>();
-            Instance.Setup(qb);
-            return;
+            Create(qb);
         }
-        if (Instance.state == State.PreSnap && Time.time - Instance.setupTime > 0.3f)
+        if (Instance.state == State.PreSnap)
         {
             Instance.Snap();
         }
@@ -189,7 +210,7 @@ public class PlayController : MonoBehaviour
         FieldPlayer lt = Spawn(template, "LT", true, -2.7f, -0.7f, up, 1.1f, 1.05f);
         FieldPlayer rt = Spawn(template, "RT", true, 2.7f, -0.7f, up, 1.1f, 1.05f);
         FieldPlayer te = Spawn(template, "TE", true, 4.1f, -0.8f, up, 1.04f, 1.03f);
-        FieldPlayer slot = Spawn(template, "Slot WR", true, 8.5f, -1.3f, up, 0.97f, 0.98f);
+        FieldPlayer slot = Spawn(template, "Slot WR", true, 7.7f, -1.3f, up, 0.97f, 0.98f);
         // RB beside the QB on his left (shotgun), crossing just in front of him to swing out to the right.
         FieldPlayer rb = Spawn(template, "RB", true, -1.6f, -shotgunDepthYards, up, 1.02f, 0.97f);
 
@@ -213,15 +234,15 @@ public class PlayController : MonoBehaviour
         te.topSpeedMph = 16.5f;
         te.stanceHands = FieldPlayer.StanceHands.OnKnees;
         SetStance(te, 0.13f, 32f, 20f);
-        te.route = Path(2.4f, 2.8f, 0.5f, 5.5f, -18f, 6.5f);       // shallow cross to the left
-        te.runOnYards = 4f;
+        te.route = Path(-0.5f, 2.1f, -8.4f, 2.1f);                  // up and in, then flat across to the left
+        te.runOnYards = 6f;
 
         slot.job = FieldPlayer.Job.Route;
         slot.topSpeedMph = 19f;
         slot.stanceHands = FieldPlayer.StanceHands.OnKnees;
         SetStance(slot, 0.1f, 25f, 15f);
-        slot.route = Path(13.5f, 5f, 14f, 35f);                     // wheel: long outside diagonal, then up the sideline
-        slot.runOnYards = 5f;
+        slot.route = Path(15.1f, 4.2f, 15.1f, 22f);                 // wheel: long outside diagonal, then straight up
+        slot.runOnYards = 15f;
 
         rb.job = FieldPlayer.Job.Route;
         rb.topSpeedMph = 18f;
@@ -232,12 +253,13 @@ public class PlayController : MonoBehaviour
         rb.runOnYards = 6f;
 
         // The real receivers: X left (dig), Z far right (post, WRB).
-        PlaceReceiver(wrX, -15f, -0.8f);
-        PlaceReceiver(wrB, 15f, -1.3f);
+        PlaceReceiver(wrX, -11.3f, -0.8f);
+        PlaceReceiver(wrB, 11.4f, -1.3f);
         // Dig and post: a long inside diagonal off the snap (4 yards in over 5 deep), straight up to 12, then the
         // break (dig flat across the middle, post at the goal posts).
-        AddRouteAI(wrX, Path(-11f, 5f, -11f, 11.5f, -9.5f, 12.5f, 12f, 12.5f), 6f);       // dig
-        AddRouteAI(wrB, Path(11f, 5f, 11f, 11.5f, 4f, 28f), 12f);                        // post
+        // (Spots and depths read off the play diagram: its green square is 10 yards from the center.)
+        AddRouteAI(wrX, Path(-7.3f, 4.3f, -7.3f, 11.3f, -6.3f, 12f, 1f, 12f), 8f);        // dig: inside diagonal, up to 12, in
+        AddRouteAI(wrB, Path(7.3f, 4f, 7.3f, 14f, 0.9f, 25.2f), 10f);                    // post: inside diagonal, up to 14, post
 
         // QB in the shotgun (he stays where he is; the formation is built around him), square to the field.
         qb.transform.rotation = Quaternion.LookRotation(Downfield, Vector3.up);
@@ -269,7 +291,7 @@ public class PlayController : MonoBehaviour
 
         FieldPlayer will = Spawn(template, "LB (Will)", false, -1.5f, 4.5f, back, 1.03f, 1.02f);
         FieldPlayer mike = Spawn(template, "LB (Mike)", false, 1.5f, 5f, back, 1.04f, 1.02f);
-        FieldPlayer nickel = Spawn(template, "Nickel", false, 7.8f, 5f, back, 0.98f, 0.98f);
+        FieldPlayer nickel = Spawn(template, "Nickel", false, 7.1f, 5f, back, 0.98f, 0.98f);
         FieldPlayer ss = Spawn(template, "SS", false, 5f, 7f, back, 1f, 1f);
         FieldPlayer fs = Spawn(template, "FS", false, 0f, 14f, back, 1f, 1f);
         Cover(will, rb, 17f);

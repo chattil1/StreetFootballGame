@@ -264,8 +264,7 @@ public class QB : MonoBehaviour
         {
             playbook.SetActive(false);
         }
-        // Full-team play (PlayController): 1st A sets up the formation with the ball in the center's hand, 2nd A
-        // snaps it. (The old WRB route - a straight-line slide - is replaced by the play's routes.)
+        // Full-team play (PlayController): the team is lined up with the ball in the center's hand; A snaps it. (The old WRB route - a straight-line slide - is replaced by the play's routes.)
         PlayController.HandleA(this);
     }
 
@@ -1445,6 +1444,8 @@ public class QB : MonoBehaviour
     }
     void Update()
     {
+        // Full-team play: line everyone up (ball in the center's hand) as soon as the players are built.
+        PlayController.EnsureSetUp(this);
         if (expectedWRPosition.magnitude > 0) {
             Debug.DrawRay(wrX.transform.position, (expectedWRPosition - wrX.transform.position) + new Vector3(0, 10f, 0f), Color.blue);
         }
