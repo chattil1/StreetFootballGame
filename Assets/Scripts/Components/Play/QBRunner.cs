@@ -39,6 +39,7 @@ public class QBRunner : MonoBehaviour
     int ballArm = -2;
     float underCenter = 1f;
     float groundY;
+    Rigidbody rb;
 
     public Vector3 Velocity => velocity;
 
@@ -52,6 +53,16 @@ public class QBRunner : MonoBehaviour
         body = new ProceduralBody(transform, animator);
         position = transform.position;
         groundY = position.y;
+        // A body for the sack to move him with (kinematic: moved by this script, then by the sack).
+        rb = GetComponent<Rigidbody>();
+        if (rb == null)
+        {
+            rb = gameObject.AddComponent<Rigidbody>();
+        }
+        rb.isKinematic = true;
+        rb.useGravity = false;
+        rb.detectCollisions = false;
+        rb.interpolation = RigidbodyInterpolation.None;
         lastPosition = position;
         GameObject cam = GameObject.Find("Camera");
         cameraTransform = cam != null ? cam.transform : (Camera.main != null ? Camera.main.transform : null);
@@ -84,7 +95,7 @@ public class QBRunner : MonoBehaviour
         return stick.magnitude > deadZone ? stick : Vector2.zero;
     }
 
-    bool Throwing => qb != null && (qb.thrown || (!usingRunController && animator != null && animator.GetBool("isThrowing")));
+    public bool Throwing => qb != null && (qb.thrown || (!usingRunController && animator != null && animator.GetBool("isThrowing")));
 
     void Update()
     {
@@ -135,6 +146,11 @@ public class QBRunner : MonoBehaviour
         position += velocity * dt;
         position.y = groundY;
         transform.position = position;
+        if (rb != null)
+        {
+            rb.position = position;
+            rb.rotation = transform.rotation;
+        }
     }
 
     void UseRunController(bool run)
@@ -146,6 +162,13 @@ public class QBRunner : MonoBehaviour
         usingRunController = run;
         animator.runtimeAnimatorController = run ? runController : qbController;
         animator.applyRootMotion = run ? false : qbRootMotion;
+    }
+
+    /// <summary>He's sacked: the tackle moves and poses him from here.</summary>
+    public void Sacked()
+    {
+        velocity = Vector3.zero;
+        enabled = false;
     }
 
     /// <summary>Called as a throw button is pressed: stop, back to the QB's own animation, face the receiver.</summary>

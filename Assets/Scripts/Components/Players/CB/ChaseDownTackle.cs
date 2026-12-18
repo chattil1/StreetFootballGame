@@ -69,7 +69,12 @@ public class ChaseDownTackle : MonoBehaviour
 
     // Set by Begin
     Rigidbody cbBody, runnerBody;
-    WR runner;
+    // The runner: a WR (after a catch) or the QB (a sack).
+    Transform runner;
+    System.Func<Vector3> runnerVelocityOf;
+    float runnerTopSpeed = 1f;
+    System.Action runnerGoesDown;
+    System.Func<Transform> runnerBall;
     TackleAnimation cbPose;
     TackledPose runnerPose;
     Animator cbAnimator, runnerAnimator;
@@ -102,14 +107,35 @@ public class ChaseDownTackle : MonoBehaviour
 
     public void Begin(Rigidbody tacklerBody, WR receiver, float playerHeight, float ground)
     {
+        Rigidbody receiverBody = receiver.GetComponent<Rigidbody>();
+        BeginOn(tacklerBody, receiver.transform, receiverBody,
+            () => receiverBody != null ? receiverBody.velocity : Vector3.zero,
+            receiver.GetTargetSpeed(), receiver.BeginScriptedTackle,
+            () => receiver.caughtFootball != null ? receiver.caughtFootball.transform : null,
+            playerHeight, ground);
+    }
+
+    /// <summary>
+    /// Tackle any runner (the QB for a sack): his body (placed by the tackle from the hit on, so it must not be
+    /// moved by anything else after goesDown), how fast he's going, his top speed (units/s), what to call at the
+    /// hit (stop his own movement) and the ball he holds (tucked as he goes down).
+    /// </summary>
+    public void BeginOn(Rigidbody tacklerBody, Transform runnerTransform, Rigidbody runnerRigidbody, System.Func<Vector3> velocityOf,
+        float topSpeed, System.Action goesDown, System.Func<Transform> ballOf, float playerHeight, float ground)
+    {
         cbBody = tacklerBody;
-        runner = receiver;
-        runnerBody = receiver.GetComponent<Rigidbody>();
+        runner = runnerTransform;
+        runnerBody = runnerRigidbody;
+        runnerVelocityOf = velocityOf;
+        runnerTopSpeed = Mathf.Max(1e-3f, topSpeed);
+        runnerGoesDown = goesDown;
+        runnerBall = ballOf;
+        Transform receiver = runnerTransform;
         height = playerHeight;
         groundY = ground;
         startTime = Time.time;
         cbAnimator = GetComponent<Animator>();
-        runnerAnimator = receiver.GetComponent<Animator>();
+        runnerAnimator = runnerTransform.GetComponent<Animator>();
         cbAnimatorSpeed = cbAnimator != null ? cbAnimator.speed : 1f;
 
         cbPose = GetComponent<TackleAnimation>();
@@ -137,7 +163,7 @@ public class ChaseDownTackle : MonoBehaviour
         layout = Mathf.Clamp(Mathf.Asin(Mathf.Clamp01(gapToBack / (0.7f * height))) * Mathf.Rad2Deg, Mathf.Min(minLayoutDegrees, diveLayoutDegrees), diveLayoutDegrees);
         float chestReach = Mathf.Sin(layout * Mathf.Deg2Rad) * 0.7f * height;
         float flyDistance = Mathf.Max(0f, gapVector.magnitude - 0.155f * height - chestReach);
-        Vector3 runnerVelocityNow = runnerBody != null ? Vector3.ProjectOnPlane(runnerBody.velocity, Vector3.up) : Vector3.zero;
+        Vector3 runnerVelocityNow = Vector3.ProjectOnPlane(RunnerVelocity(), Vector3.up);
         float runningAway = gapVector.sqrMagnitude > 1e-4f ? Mathf.Max(0f, Vector3.Dot(runnerVelocityNow, gapVector.normalized)) : 0f;
         float closing = Mathf.Max(0.3f * diveSpeedMetersPerSecond * unitsPerMeter, diveSpeedMetersPerSecond * unitsPerMeter - runningAway);
         diveDuration = Mathf.Clamp(flyDistance / closing, minDiveSeconds, diveSeconds);
@@ -158,6 +184,8 @@ public class ChaseDownTackle : MonoBehaviour
     // ---------------------------------------------------------------------------------------------------------
 
     static float Ease(float u) => Mathf.SmoothStep(0f, 1f, u);
+
+    Vector3 RunnerVelocity() => runnerVelocityOf != null ? runnerVelocityOf() : (runnerBody != null ? runnerBody.velocity : Vector3.zero);
 
     /// <summary>A point on the runner's back: height h up his body, on the side the CB came from, at his chest's depth.</summary>
     Vector3 ContactPoint(Vector3 runnerPivot, Quaternion runnerRotation, float h)
@@ -213,12 +241,12 @@ public class ChaseDownTackle : MonoBehaviour
         float ease = 1f - (1f - u) * (1f - u); // fast off his feet, then reaching
 
         // The runner is still running (under the player's control): aim at where he'll be at the contact.
-        Vector3 runnerVelocity = Vector3.ProjectOnPlane(runnerBody.velocity, Vector3.up);
+        Vector3 runnerVelocity = Vector3.ProjectOnPlane(RunnerVelocity(), Vector3.up);
         Vector3 runnerThen = runnerBody.position + runnerVelocity * remaining;
         // The side of him facing the tackler (his back on a chase-down; his front if he's turned to face him).
         Vector3 across = Vector3.ProjectOnPlane(runnerThen - diveStartPivot, Vector3.up);
         Quaternion runnerYawNow = across.sqrMagnitude > 1e-4f ? Quaternion.LookRotation(across.normalized, Vector3.up)
-            : Quaternion.LookRotation(Vector3.ProjectOnPlane(runner.transform.forward, Vector3.up).normalized, Vector3.up);
+            : Quaternion.LookRotation(Vector3.ProjectOnPlane(runner.forward, Vector3.up).normalized, Vector3.up);
         Vector3 contactThen = ContactPoint(runnerThen, runnerYawNow, firstGrabHeight * height);
 
         Vector3 toContact = Vector3.ProjectOnPlane(contactThen - diveStartPivot, Vector3.up);
@@ -239,7 +267,7 @@ public class ChaseDownTackle : MonoBehaviour
             contactTime = Time.time;
             contactYaw = yaw;
             runSpeed = runnerVelocity.magnitude;
-            runDirection = runSpeed > 0.2f * height ? runnerVelocity / runSpeed : Vector3.ProjectOnPlane(runner.transform.forward, Vector3.up).normalized;
+            runDirection = runSpeed > 0.2f * height ? runnerVelocity / runSpeed : Vector3.ProjectOnPlane(runner.forward, Vector3.up).normalized;
             // He goes down away from the tackler (driven the way the tackler was flying), not necessarily the way
             // he's facing: a receiver who's stopped to catch facing the QB falls backwards / to the side.
             Vector3 drive = Vector3.ProjectOnPlane(runnerBody.position - cbBody.position, Vector3.up);
@@ -254,7 +282,7 @@ public class ChaseDownTackle : MonoBehaviour
             runnerYaw = Quaternion.LookRotation(fallDirection, Vector3.up);
             // How much momentum he has going the way he's hit (0 = standing / going the other way, 1 = full speed):
             // that's what carries him on before he goes down.
-            float carry = Mathf.Clamp01(Vector3.Dot(runnerVelocity, fallDirection) / Mathf.Max(1e-3f, runner.GetTargetSpeed()));
+            float carry = Mathf.Clamp01(Vector3.Dot(runnerVelocity, fallDirection) / Mathf.Max(1e-3f, runnerTopSpeed));
             activeHang = Mathf.Lerp(standingHangSeconds, hangSeconds, carry);
             activeFall = Mathf.Lerp(standingFallSeconds, fallSeconds, carry);
             activeSharpness = Mathf.Lerp(standingFallSharpness, fallSharpness, carry);
@@ -266,12 +294,12 @@ public class ChaseDownTackle : MonoBehaviour
             // Which way his chest faces relative to his root object (on this character the root faces backwards).
             runnerChestTurn = Quaternion.identity;
             // (his facing from his feet - his toes point the way his chest does)
-            if (Vector3.Dot(TackledPose.ToesForward(runnerAnimator, runner.transform), runner.transform.forward) < 0f)
+            if (Vector3.Dot(TackledPose.ToesForward(runnerAnimator, runner), runner.forward) < 0f)
             {
                 runnerChestTurn = Quaternion.AngleAxis(180f, Vector3.up);
             }
             runnerStartPivot = runnerBody.position; // where he is at the hit: the fall starts from here
-            runner.BeginScriptedTackle();
+            runnerGoesDown?.Invoke();
             runnerBody.interpolation = RigidbodyInterpolation.None;
             runnerAnimatorSpeed = runnerAnimator != null ? runnerAnimator.speed : 1f;
             runnerPose = runner.GetComponent<TackledPose>();
@@ -279,7 +307,7 @@ public class ChaseDownTackle : MonoBehaviour
             {
                 runnerPose = runner.gameObject.AddComponent<TackledPose>();
             }
-            runnerPose.CaptureArms(runner.caughtFootball != null ? runner.caughtFootball.transform : null); // arms curl in from where they are now (no snap), ball tucked
+            runnerPose.CaptureArms(runnerBall != null ? runnerBall() : null); // arms curl in from where they are now (no snap), ball tucked
             AfterContactStep(); // the runner starts going down on this same frame
         }
     }
@@ -297,18 +325,18 @@ public class ChaseDownTackle : MonoBehaviour
         }
         Animator anim = runnerAnimator;
         Transform hipsBone = anim != null && anim.isHuman ? anim.GetBoneTransform(HumanBodyBones.Hips) : null;
-        Vector3 hips = hipsBone != null ? hipsBone.position : runner.transform.position;
+        Vector3 hips = hipsBone != null ? hipsBone.position : runner.position;
         float m = height / 1.88f;
         if (trackStage < 0)
         {
-            trackRunnerStart = runner.transform.position;
+            trackRunnerStart = runner.position;
             trackHipsStart = hips;
             trackCbStart = transform.position;
         }
         QB qbNow = FindObjectOfType<QB>();
         string toQb(Vector3 p) => qbNow != null ? $"{Vector3.Distance(Vector3.ProjectOnPlane(p, Vector3.up), Vector3.ProjectOnPlane(qbNow.transform.position, Vector3.up)) / m:F1} m from the QB" : "";
         string[] names = { "hit", "landed on him", "down", "stopped" };
-        Debug.Log($"Tackle positions at '{names[stage]}' ({t:F2} s): receiver root moved {Vector3.Distance(runner.transform.position, trackRunnerStart) / m:F2} m ({toQb(runner.transform.position)}), " +
+        Debug.Log($"Tackle positions at '{names[stage]}' ({t:F2} s): receiver root moved {Vector3.Distance(runner.position, trackRunnerStart) / m:F2} m ({toQb(runner.position)}), " +
                   $"his hips moved {Vector3.Distance(hips, trackHipsStart) / m:F2} m, CB moved {Vector3.Distance(transform.position, trackCbStart) / m:F2} m ({toQb(transform.position)}). " +
                   $"Fall direction {fallDirection}, carry direction {runDirection}, run speed {runSpeed / m:F2} m/s, root motion {(anim != null && anim.applyRootMotion)}.");
         trackStage = stage;
@@ -389,7 +417,7 @@ public class ChaseDownTackle : MonoBehaviour
         }
         float sinceStart = Time.time - startTime;
         float weight = Ease(sinceStart / 0.08f);
-        Transform runnerTransform = runner.transform;
+        Transform runnerTransform = runner;
         Vector3 right = transform.right, up = transform.up, forward = transform.forward;
 
         float t = contact ? Time.time - contactTime : -1f;

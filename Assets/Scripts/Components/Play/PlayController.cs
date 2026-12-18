@@ -6,10 +6,11 @@ using UnityEngine;
 ///
 ///  At the start (once the players are built): every player comes onto the field in the formation around the QB,
 ///     who is in the shotgun; the ball is on the ground at the line of scrimmage in the center's hand.
-///  1st A closes the play screen. 2nd A: the snap. The ball is snapped back to the QB in the shotgun, the receivers run their routes, the line pass-protects
-///     against a four-man rush, and the defense plays man-to-man (Cover 1: CBs on the outside WRs, the nickel on
-///     the slot, the strong safety on the TE, a linebacker on the RB, the other linebacker spying the QB and the free
-///     safety deep in the middle). The left stick runs the QB; X / B throw to WRX / WRB as before.
+///  1st A closes the play screen. Before the snap, D-pad left / right (or [ / ]) moves the Mike ID along the
+///     defensive front (white ring); the protection counts from him.
+///  2nd A: the snap. The ball is snapped back to the QB in the shotgun, the receivers run their routes, the line
+///     pass-protects against "Sam Mike 1" from Nickel 3-3 Odd (three down linemen, the ROLB and the RMLB rushing,
+///     Cover 1 man behind it); an unblocked rusher can sack the QB. The left stick runs the QB; X / B throw to WRX / WRB as before.
 ///
 /// The play (yards: x = right of the ball, z = downfield of the line of scrimmage):
 ///   X (WRX), left, on the line:  inside stem, up to 12, dig across the middle.
@@ -55,6 +56,17 @@ public class PlayController : MonoBehaviour
     public float SnapTime { get; private set; }
     public readonly List<Transform> Receivers = new List<Transform>();
     public readonly List<FieldPlayer> Players = new List<FieldPlayer>();
+
+    // Pass protection (see AssignProtection)
+    public readonly List<FieldPlayer> Linemen = new List<FieldPlayer>();
+    public readonly List<FieldPlayer> Front = new List<FieldPlayer>();
+    /// <summary>Which of the Front the QB has ID'd as the Mike (the protection counts from him).</summary>
+    public int IdMike { get; private set; }
+    [Tooltip("Free rushers dive at the QB from this close (meters, real size), as the CB does after a catch.")]
+    public float diveRangeMeters = 1.3f;
+    public float DiveRangeMeters => diveRangeMeters;
+    bool sacked;
+    FieldPlayer sacker;
 
     // Cached each frame
     public Transform BallCarrier { get; private set; }
@@ -127,10 +139,142 @@ public class PlayController : MonoBehaviour
         }
     }
 
-    /// <summary>Whether the QB may throw now: only once the snap is in his hands.</summary>
+    /// <summary>Whether the QB may throw now: only once the snap is in his hands (and he isn't being sacked).</summary>
     public static bool ThrowAllowed()
     {
-        return !Enabled || (Instance != null && Instance.state == State.Live);
+        return !Enabled || (Instance != null && Instance.state == State.Live && !Instance.sacked);
+    }
+
+    /// <summary>The QB still has the ball in his hands (a rusher can sack him): after the snap, before the throw.</summary>
+    public bool QBHasBall => state == State.Live && qb != null && !qb.thrown && !sacked && (qbRunner == null || !qbRunner.Throwing);
+
+    public float QBTopSpeed => qbRunner != null ? qbRunner.topSpeedMph * 0.44704f * UnitsPerMeter : 8f * UnitsPerMeter;
+
+    /// <summary>A rusher is taking the QB down: only one sack per play.</summary>
+    public bool BeginSack(FieldPlayer rusher)
+    {
+        if (sacked || !QBHasBall)
+        {
+            return false;
+        }
+        sacked = true;
+        sacker = rusher;
+        PlayFlow.ShowBanner("SACKED");
+        PlayFlow.TackleStarted();
+        Debug.Log($"Sack: {rusher.positionName} came free ({Time.time - SnapTime:F1} s after the snap). Mike ID'd: {MikeName}.");
+        return true;
+    }
+
+    /// <summary>The hit lands: the QB stops moving himself (the sack places him from here).</summary>
+    public void QBGoesDown()
+    {
+        if (qbRunner != null)
+        {
+            qbRunner.Sacked();
+        }
+    }
+
+    string MikeName => IdMike >= 0 && IdMike < Front.Count && Front[IdMike] != null ? Front[IdMike].positionName : "-";
+
+    /// <summary>
+    /// The protection, counted from the Mike the QB ID'd (as in Madden): the lineman nearest the Mike (side to
+    /// side) takes him; the linemen beside him take the next men of the front outward on each side, in order.
+    /// Whoever's left over at the ends of the front is unblocked - if he rushes, he's free. A lineman whose man
+    /// drops into coverage helps a teammate (he doesn't chase a free rusher wide of him).
+    /// With the RMLB ID'd (the default) the count runs out on the right before the ROLB, so the ROLB comes free;
+    /// ID the ROLB and the line slides right to pick him up, leaving the LE unblocked on the backside, and so on.
+    /// </summary>
+    void AssignProtection()
+    {
+        foreach (FieldPlayer d in Front)
+        {
+            if (d != null) d.opponent = null;
+        }
+        foreach (FieldPlayer o in Linemen)
+        {
+            if (o != null) o.opponent = null;
+        }
+        if (Front.Count == 0 || Linemen.Count == 0)
+        {
+            return;
+        }
+        int m = Mathf.Clamp(IdMike, 0, Front.Count - 1);
+        float X(Transform t) => Vector3.Dot(t.position - Los, Right);
+        int anchor = 0;
+        float best = float.MaxValue;
+        for (int i = 0; i < Linemen.Count; i++)
+        {
+            float d = Mathf.Abs(X(Linemen[i].transform) - X(Front[m].transform));
+            if (d < best)
+            {
+                best = d;
+                anchor = i;
+            }
+        }
+        var report = new System.Text.StringBuilder($"Protection (Mike ID'd: {Front[m].positionName}):");
+        for (int i = 0; i < Linemen.Count; i++)
+        {
+            int f = m + (i - anchor);
+            FieldPlayer man = f >= 0 && f < Front.Count ? Front[f] : null;
+            Linemen[i].opponent = man;
+            if (man != null && man.opponent == null)
+            {
+                man.opponent = Linemen[i];
+            }
+            report.Append($" {Linemen[i].positionName}->{(man != null ? man.positionName : "nobody")}");
+        }
+        foreach (FieldPlayer d in Front)
+        {
+            if (d != null && d.IsRusher && d.opponent == null)
+            {
+                report.Append($" | {d.positionName} UNBLOCKED");
+            }
+        }
+        Debug.Log(report.ToString());
+        UpdateMikeRing();
+    }
+
+    /// <summary>Before the snap: D-pad left / right (or [ and ]) moves the Mike ID along the front.</summary>
+    void HandleMikeId()
+    {
+        if (state != State.PreSnap || Front.Count == 0 || GameObject.Find("Playbook_Canvas") != null)
+        {
+            return;
+        }
+        int step = 0;
+        UnityEngine.InputSystem.Gamepad pad = UnityEngine.InputSystem.Gamepad.current;
+        if (pad != null)
+        {
+            if (pad.dpad.left.wasPressedThisFrame) step = -1;
+            if (pad.dpad.right.wasPressedThisFrame) step = 1;
+        }
+        UnityEngine.InputSystem.Keyboard keyboard = UnityEngine.InputSystem.Keyboard.current;
+        if (keyboard != null)
+        {
+            if (keyboard.leftBracketKey.wasPressedThisFrame) step = -1;
+            if (keyboard.rightBracketKey.wasPressedThisFrame) step = 1;
+        }
+        if (step == 0)
+        {
+            return;
+        }
+        IdMike = (IdMike + step + Front.Count) % Front.Count;
+        AssignProtection();
+        PlayFlow.ShowBanner("MIKE: " + MikeName);
+    }
+
+    void UpdateMikeRing()
+    {
+        for (int i = 0; i < rings.Count; i++)
+        {
+            var r = rings[i];
+            if (r.ring == null || r.player == null) continue;
+            FieldPlayer fp = r.player.GetComponent<FieldPlayer>();
+            if (fp == null || fp.offense) continue;
+            Renderer renderer = r.ring.GetComponent<Renderer>();
+            bool isMike = Front.Count > 0 && Front[Mathf.Clamp(IdMike, 0, Front.Count - 1)] == fp;
+            renderer.sharedMaterial.color = isMike ? Color.white : new Color(0.95f, 0.15f, 0.15f);
+        }
     }
 
     /// <summary>A throw button was pressed: stop the QB's run and turn him to the receiver.</summary>
@@ -220,8 +364,9 @@ public class PlayController : MonoBehaviour
         foreach (FieldPlayer ol in new[] { lg, rg, lt, rt })
         {
             ol.job = FieldPlayer.Job.PassBlock;
-            ol.stanceHands = FieldPlayer.StanceHands.ThreePoint;
-            SetStance(ol, 0.17f, 48f, 35f);
+            // Two-point pass-pro stance (as in the reference): wide, sat down low, chest forward, hands on the knees.
+            ol.stanceHands = FieldPlayer.StanceHands.OnKnees;
+            SetStance(ol, 0.2f, 32f, 25f);
             ol.topSpeedMph = 11f;
         }
         center.topSpeedMph = 11f;
@@ -271,40 +416,61 @@ public class PlayController : MonoBehaviour
         Animator wrAnimator = qb.wrX.GetComponent<Animator>();
         qbRunner.Init(qb, wrAnimator != null ? wrAnimator.runtimeAnimatorController : null);
 
-        // ---- Defense (Cover 1 man, four-man rush) ----
-        FieldPlayer deL = Spawn(template, "DE (L)", false, -3.6f, 0.9f, back, 1.1f, 1.05f);
-        FieldPlayer dtL = Spawn(template, "DT (L)", false, -0.8f, 0.9f, back, 1.14f, 1.04f);
-        FieldPlayer dtR = Spawn(template, "DT (R)", false, 1.9f, 0.9f, back, 1.14f, 1.04f);
-        FieldPlayer deR = Spawn(template, "DE (R)", false, 3.4f, 0.9f, back, 1.1f, 1.05f);
-        foreach (FieldPlayer dl in new[] { deL, dtL, dtR, deR })
+        // ---- Defense: Nickel 3-3 Odd, "Sam Mike 1" (Cover 1 man, five-man pressure) ----
+        // Laid out as in the Madden reference, mirrored to our formation (their TE was on the left, ours is on the
+        // right): the ROLB walked up outside the TE as the edge rusher; three down linemen (RE over the RT, the nose
+        // over the center, LE inside the LT); the two inside linebackers at 4.5 yards. Rushers: the three linemen,
+        // the ROLB (Sam) and the RMLB (Mike). Man: CBs on X / Z, the nickel on the slot, the SS on the TE, the LMLB on
+        // the RB. Free safety deep middle.
+        FieldPlayer rolb = Spawn(template, "ROLB", false, 5.5f, 1.1f, back, 1.06f, 1.03f);
+        FieldPlayer re = Spawn(template, "RE", false, 2.9f, 0.9f, back, 1.12f, 1.05f);
+        FieldPlayer dt = Spawn(template, "DT", false, 0f, 0.9f, back, 1.16f, 1.04f);
+        FieldPlayer le = Spawn(template, "LE", false, -2.4f, 0.9f, back, 1.12f, 1.05f);
+        FieldPlayer rmlb = Spawn(template, "RMLB", false, 1.6f, 4.5f, back, 1.04f, 1.02f);
+        FieldPlayer lmlb = Spawn(template, "LMLB", false, -1.6f, 4.5f, back, 1.04f, 1.02f);
+        foreach (FieldPlayer dl in new[] { re, dt, le })
         {
             dl.job = FieldPlayer.Job.PassRush;
             dl.stanceHands = FieldPlayer.StanceHands.ThreePoint;
-            SetStance(dl, 0.2f, 58f, 40f);
+            SetStance(dl, 0.22f, 60f, 42f);
             dl.topSpeedMph = 14f;
         }
-        Pair(lt, deL);
-        Pair(lg, dtL);
-        Pair(rg, dtR);
-        Pair(rt, deR);
-        center.opponent = dtL; // (helps the guard on the nose tackle)
+        // The Sam: an edge rusher's two-point stance, bent well over, hands ready.
+        rolb.job = FieldPlayer.Job.PassRush;
+        rolb.stanceHands = FieldPlayer.StanceHands.Ready;
+        SetStance(rolb, 0.17f, 42f, 30f);
+        rolb.topSpeedMph = 16.5f;
+        rolb.accelerationMphPerSecond = 9.5f;
+        // The Mike: times his blitz through the A/B gap from depth.
+        rmlb.job = FieldPlayer.Job.PassRush;
+        rmlb.stanceHands = FieldPlayer.StanceHands.Ready;
+        SetStance(rmlb, 0.12f, 20f, 12f);
+        rmlb.topSpeedMph = 16.5f;
+        rmlb.rushDelay = 0.1f;
 
-        FieldPlayer will = Spawn(template, "LB (Will)", false, -1.5f, 4.5f, back, 1.03f, 1.02f);
-        FieldPlayer mike = Spawn(template, "LB (Mike)", false, 1.5f, 5f, back, 1.04f, 1.02f);
         FieldPlayer nickel = Spawn(template, "Nickel", false, 7.1f, 5f, back, 0.98f, 0.98f);
-        FieldPlayer ss = Spawn(template, "SS", false, 5f, 7f, back, 1f, 1f);
+        FieldPlayer ss = Spawn(template, "SS", false, 5f, 6.5f, back, 1f, 1f);
         FieldPlayer fs = Spawn(template, "FS", false, 0f, 14f, back, 1f, 1f);
-        Cover(will, rb, 17f);
+        Cover(lmlb, rb, 17f);
         Cover(nickel, slot, 18.5f);
         Cover(ss, te, 18f);
-        mike.job = FieldPlayer.Job.Spy;
-        mike.topSpeedMph = 17f;
-        mike.stanceHands = FieldPlayer.StanceHands.OnKnees;
-        SetStance(mike, 0.1f, 20f, 12f);
+        foreach (FieldPlayer cover in new[] { lmlb, nickel, ss })
+        {
+            cover.stanceHands = FieldPlayer.StanceHands.Ready;
+            SetStance(cover, 0.12f, 20f, 12f);
+        }
         fs.job = FieldPlayer.Job.DeepZone;
         fs.topSpeedMph = 19f;
-        fs.stanceHands = FieldPlayer.StanceHands.Hang;
-        SetStance(fs, 0.05f, 10f, 5f);
+        fs.stanceHands = FieldPlayer.StanceHands.Ready;
+        SetStance(fs, 0.07f, 12f, 6f);
+
+        // Protection: the five linemen, left to right, and the front they count (left to right).
+        Linemen.Clear();
+        Linemen.AddRange(new[] { lt, lg, center, rg, rt });
+        Front.Clear();
+        Front.AddRange(new[] { le, lmlb, dt, rmlb, re, rolb });
+        IdMike = Mathf.Clamp(Front.IndexOf(rmlb), 0, Front.Count - 1);
+        AssignProtection();
 
         // CBs on the outside receivers (ManCoverageCB: they play the ball and make the tackle).
         ManCoverageCB cbX = null, cbB = null;
@@ -315,7 +481,7 @@ public class PlayController : MonoBehaviour
         }
         if (cbX == null && wrX != null) cbX = ManCoverageCB.CreateFromReceiver(wrX.gameObject);
         if (cbB == null && wrB != null) cbB = ManCoverageCB.CreateFromReceiver(wrB.gameObject);
-        if (cbX != null) { cbX.name = "CB (on X)"; cbX.LineUp(); }
+        if (cbX != null) { cbX.name = "CB (on X)"; cbX.LineUp(); cbX.reactionTime = Mathf.Min(cbX.reactionTime, 0.08f); } // (tight on the dig)
         if (cbB != null) { cbB.name = "CB (on Z)"; }   // (lines up off WRB in its Start)
 
         Receivers.Clear();
@@ -366,6 +532,7 @@ public class PlayController : MonoBehaviour
             if (cbB != null) AddRing(cbB.transform, new Color(0.95f, 0.15f, 0.15f));
             AddRing(qb.transform, new Color(1f, 0.85f, 0.1f));
         }
+        UpdateMikeRing();
         StartCoroutine(LogReceivers());
         if (GameObject.Find("Playbook_Canvas") == null)
         {
@@ -675,6 +842,7 @@ public class PlayController : MonoBehaviour
 
     void TimedUpdate()
     {
+        HandleMikeId();
         if (state == State.PreSnap)
         {
             if (preSnapFrames == 0)

@@ -253,6 +253,22 @@ public class ProceduralBody
         ReachArm(i, target, -forward * 0.3f + right * (Side(i) * 0.8f), weight);
     }
 
+    /// <summary>Both hands up in front of his waist, elbows bent and out (a linebacker's / DB's ready position).</summary>
+    public void HandsReady(float weight)
+    {
+        if (!Ready)
+        {
+            return;
+        }
+        Vector3 forward = Forward, right = Right;
+        for (int i = 0; i < 2; i++)
+        {
+            float side = Side(i);
+            Vector3 target = upperArm[i].position + forward * (0.38f * armLength) - Vector3.up * (0.55f * armLength) + right * (side * 0.05f * armLength);
+            ReachArm(i, target, -forward * 0.3f + right * (side * 0.8f) - Vector3.up * 0.3f, weight);
+        }
+    }
+
     /// <summary>
     /// Run arm swing (like the WR's / CB's): elbows bent about 90 degrees, each hand swinging from the hip to chest
     /// height opposite to the same-side leg (read from where his feet are in the run animation, so it's always in

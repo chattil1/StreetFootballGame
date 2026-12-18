@@ -9,9 +9,11 @@ using UnityEngine;
 /// with his stance, run arm swing and blocking hands posed on top of the animation (ProceduralBody).
 ///
 /// Jobs:
-///  - Snapper / PassBlock: set up in pass protection and hold the rusher in front of him.
+///  - Snapper / PassBlock: set up in pass protection, get between his man (from the protection call, counted
+///    from the ID'd Mike) and the QB; if his man drops, help a teammate.
 ///  - Route: run the route's waypoints, then keep going a little and pull up.
-///  - PassRush: get into the blocker assigned to him and fight him (hands on each other).
+///  - PassRush: rush the QB; lock up with his blocker if he has one (driving him back), and if he's free, sack
+///    the QB (ChaseDownTackle) once he's within dive range with the ball still in the QB's hands.
 ///  - ManCover: stay with his man (a reaction-time behind, a cushion deeper and inside).
 ///  - DeepZone: free safety, deep middle, deeper than the deepest receiver.
 ///  - Spy: mirror the QB 5 yards off the line; chase him if he crosses it.
@@ -20,7 +22,7 @@ using UnityEngine;
 public class FieldPlayer : MonoBehaviour
 {
     public enum Job { Snapper, PassBlock, Route, PassRush, ManCover, DeepZone, Spy }
-    public enum StanceHands { Hang, ThreePoint, OnKnees, OnBall }
+    public enum StanceHands { Hang, ThreePoint, OnKnees, OnBall, Ready }
 
     [Header("Assignment")]
     public string positionName = "";
@@ -32,8 +34,12 @@ public class FieldPlayer : MonoBehaviour
     public float runOnYards = 12f;
     [Tooltip("The player he covers (ManCover).")]
     public Transform manTarget;
-    [Tooltip("The player he blocks / rushes (linemen).")]
+    [Tooltip("Linemen: the rusher his protection call gives him. Rushers: the blocker assigned to him (none = he's free).")]
     public FieldPlayer opponent;
+    [Tooltip("Rushers: seconds after the snap before he goes (a blitzing linebacker times it).")]
+    public float rushDelay = 0.05f;
+    [Tooltip("Rushers: how hard he drives his blocker back towards the QB once they're locked up (yards per second, reached over 3 s).")]
+    public float rushPushYardsPerSecond = 0.35f;
 
     [Header("Speed")]
     public float topSpeedMph = 18f;
@@ -67,7 +73,12 @@ public class FieldPlayer : MonoBehaviour
     bool coverStarted;
     float baseAnimatorSpeed = 1f;
     float stanceWeight = 1f;
+    FieldPlayer lastFighting;
     float blockWeight;
+    FieldPlayer blockTarget;      // linemen: who he's blocking right now (his man, or helping when his man drops)
+    bool lockedUp;                // rushers: engaged with his blocker
+    float lockedSince;
+    ChaseDownTackle sack;         // rushers: the sack in progress
     readonly List<(float time, Vector3 position, Vector3 velocity)> history = new List<(float, Vector3, Vector3)>();
     Vector3 lastManPosition;
     bool hasLastManPosition;
@@ -136,6 +147,10 @@ public class FieldPlayer : MonoBehaviour
         {
             return;
         }
+        if (sack != null)
+        {
+            return; // (the sack moves him and the QB)
+        }
         float dt = Time.deltaTime;
         RecordMan();
         Vector3 want = play.Snapped ? WantedVelocity(play) : Vector3.zero;
@@ -189,9 +204,10 @@ public class FieldPlayer : MonoBehaviour
         {
             return stanceFacing * Vector3.forward;
         }
-        if (Engaged(play) && opponent != null)
+        FieldPlayer fighting = Fighting(play);
+        if (fighting != null)
         {
-            return opponent.transform.position - transform.position; // square up to the man he's fighting
+            return fighting.transform.position - transform.position; // square up to the man he's fighting
         }
         if (job == Job.ManCover && v.magnitude < 0.3f * TopSpeed && manTarget != null && play.BallCarrier == null)
         {
@@ -206,14 +222,25 @@ public class FieldPlayer : MonoBehaviour
 
     bool IsLineman => job == Job.Snapper || job == Job.PassBlock || job == Job.PassRush;
 
-    bool Engaged(PlayController play)
+    /// <summary>Who he's locked up with right now (blocker or rusher), or null.</summary>
+    FieldPlayer Fighting(PlayController play)
     {
-        if (!IsLineman || opponent == null || !play.Snapped || play.BallCarrier != null || play.PlayOver)
+        if (!IsLineman || !play.Snapped || play.BallCarrier != null || play.PlayOver)
         {
-            return false;
+            return null;
         }
-        return Vector3.Distance(Flat(transform.position), Flat(opponent.transform.position)) < 1.7f * Yard;
+        FieldPlayer other = job == Job.PassRush ? (lockedUp ? opponent : null) : blockTarget;
+        if (other == null || other.sack != null)
+        {
+            return null;
+        }
+        return Vector3.Distance(Flat(transform.position), Flat(other.transform.position)) < 1.7f * Yard ? other : null;
     }
+
+    bool Engaged(PlayController play) => Fighting(play) != null;
+
+    /// <summary>A rusher who's free (nobody assigned to block him) - he can get to the QB.</summary>
+    public bool IsRusher => job == Job.PassRush;
 
     static Vector3 Flat(Vector3 v) => new Vector3(v.x, 0f, v.z);
 
@@ -264,38 +291,126 @@ public class FieldPlayer : MonoBehaviour
         return Vector3.zero;
     }
 
+    /// <summary>
+    /// Pass protection: kick back into his pass set; then get between his man and the QB and stay there (giving
+    /// a little ground). If his man doesn't rush (drops into coverage), he looks for work: he helps the nearest
+    /// teammate with a rusher (a double team). He never leaves his spot to chase a rusher wide of him - that's how
+    /// an unaccounted-for blitzer comes free.
+    /// </summary>
     Vector3 PassBlock(PlayController play, float sinceSnap)
     {
         Vector3 back = -play.Downfield;
         Vector3 outward = Vector3.Dot(startSpot - play.Los, play.Right) >= 0f ? play.Right : -play.Right;
         Vector3 spot = startSpot + back * (passSetDepthYards * Yard) + outward * (passSetOutYards * Yard);
-        if (Engaged(play))
+        float cap = Mathf.Min(TopSpeed, 6f * 0.44704f * UnitsPerMeter);
+
+        blockTarget = opponent != null && opponent.IsRusher ? opponent : null;
+        bool helping = false;
+        if (blockTarget == null && sinceSnap > 0.4f)
         {
-            // Give a little ground to the rush, but only so far (a pocket for the QB).
-            float give = Mathf.Min(0.6f, 0.25f * Mathf.Max(0f, sinceSnap - 0.5f));
-            spot += back * (give * Yard);
-            // Slide with the rusher.
-            float lateral = Vector3.Dot(opponent.transform.position - spot, play.Right);
-            spot += play.Right * Mathf.Clamp(lateral * 0.5f, -0.5f * Yard, 0.5f * Yard);
+            blockTarget = HelpTarget(play);
+            helping = blockTarget != null;
         }
-        return Arrive(spot, Vector3.zero, Mathf.Min(TopSpeed, 6f * 0.44704f * UnitsPerMeter), 0.05f * Yard);
+        if (blockTarget != null)
+        {
+            Vector3 qb = Flat(play.qb.transform.position);
+            Vector3 rusher = Flat(blockTarget.transform.position);
+            Vector3 toQb = qb - rusher;
+            Vector3 dir = toQb.sqrMagnitude > 1e-4f ? toQb.normalized : -play.Downfield;
+            // In his face, between him and the QB (a helper stands beside the first blocker, on his own side).
+            Vector3 meet = rusher + dir * (0.85f * Yard);
+            if (helping)
+            {
+                float side = Vector3.Dot(startSpot - blockTarget.transform.position, play.Right) >= 0f ? 1f : -1f;
+                meet += play.Right * (side * 0.55f * Yard) + dir * (0.15f * Yard);
+            }
+            meet.y = spot.y;
+            float distance = Vector3.Distance(Flat(transform.position), rusher);
+            float take = Mathf.Clamp01((5f * Yard - distance) / (3f * Yard));
+            spot = Vector3.Lerp(spot, meet, take);
+            cap = Mathf.Lerp(cap, TopSpeed, take);
+        }
+        return Arrive(spot, Vector3.zero, cap, 0.05f * Yard);
     }
 
+    /// <summary>His man dropped: the nearest rusher a teammate is already blocking (within 3 yards of him).</summary>
+    FieldPlayer HelpTarget(PlayController play)
+    {
+        FieldPlayer best = null;
+        float bestDistance = 3f * Yard;
+        foreach (FieldPlayer p in play.Players)
+        {
+            if (p == null || p.offense || !p.IsRusher || p.opponent == null || p.sack != null)
+            {
+                continue;
+            }
+            float d = Vector3.Distance(Flat(p.transform.position), Flat(transform.position));
+            if (d < bestDistance)
+            {
+                bestDistance = d;
+                best = p;
+            }
+        }
+        return best;
+    }
+
+    /// <summary>
+    /// Rushing the QB: straight at him (leading his movement). With a blocker assigned he runs into him and they
+    /// lock up - he keeps driving him back towards the QB (a collapsing pocket). A free rusher goes all the way and,
+    /// within Dive Range of the QB while the QB still has the ball, takes him down (a sack, ChaseDownTackle).
+    /// </summary>
     Vector3 PassRush(PlayController play, float sinceSnap)
     {
-        if (opponent == null)
-        {
-            return Arrive(play.qb.transform.position, Vector3.zero, TopSpeed, 1.5f * Yard);
-        }
-        if (sinceSnap < 0.05f)
+        if (sinceSnap < rushDelay)
         {
             return Vector3.zero;
         }
-        // Into his blocker's chest, from the side he lines up on, and lean on him.
-        Vector3 from = Flat(transform.position - opponent.transform.position);
-        Vector3 dir = from.sqrMagnitude > 1e-4f ? from.normalized : play.Downfield;
-        Vector3 spot = opponent.transform.position + dir * (0.85f * Yard);
-        return Arrive(spot, opponent.Velocity, TopSpeed * 0.75f, 0.05f * Yard);
+        Transform qbT = play.qb.transform;
+        Vector3 toQb = Flat(qbT.position - transform.position);
+        if (play.QBHasBall && toQb.magnitude <= play.DiveRangeMeters * UnitsPerMeter && !lockedUp)
+        {
+            StartSack(play);
+            return Vector3.zero;
+        }
+        if (!play.QBHasBall)
+        {
+            // Ball's gone: pull up.
+            return Vector3.zero;
+        }
+        if (opponent != null && opponent.sack == null)
+        {
+            float gap = Vector3.Distance(Flat(transform.position), Flat(opponent.transform.position));
+            if (!lockedUp && gap < 1.15f * Yard)
+            {
+                lockedUp = true;
+                lockedSince = Time.time;
+            }
+            if (lockedUp)
+            {
+                // Hold the blocker's chest at arm's length and keep driving towards the QB.
+                Vector3 fromBlocker = Flat(transform.position - opponent.transform.position);
+                Vector3 dir = fromBlocker.sqrMagnitude > 1e-4f ? fromBlocker.normalized : play.Downfield;
+                Vector3 hold = opponent.transform.position + dir * (0.85f * Yard);
+                float push = Mathf.Clamp01((Time.time - lockedSince) / 3f) * rushPushYardsPerSecond * Yard;
+                Vector3 want = Flat(hold - transform.position) * 4f + (toQb.sqrMagnitude > 1e-4f ? toQb.normalized : Vector3.zero) * push;
+                return Vector3.ClampMagnitude(want, TopSpeed * 0.6f);
+            }
+        }
+        return Pursue(qbT, play.QBVelocity, 0f, TopSpeed);
+    }
+
+    void StartSack(PlayController play)
+    {
+        Rigidbody qbBody = play.qb.GetComponent<Rigidbody>();
+        if (body == null || qbBody == null || !play.BeginSack(this))
+        {
+            return;
+        }
+        sack = gameObject.AddComponent<ChaseDownTackle>();
+        Transform ball = play.qb.football != null ? play.qb.football.transform : null;
+        sack.BeginOn(body, play.qb.transform, qbBody, () => play.QBVelocity, play.QBTopSpeed,
+            play.QBGoesDown, () => ball, Body.height, play.GroundY);
+        Velocity = Vector3.zero;
     }
 
     Vector3 RunRoute(PlayController play)
@@ -479,6 +594,11 @@ public class FieldPlayer : MonoBehaviour
     void TimedLateUpdate()
     {
         PlayController play = Play;
+        if (sack != null)
+        {
+            sack.LatePose();
+            return;
+        }
         if (play == null || !Body.Ready)
         {
             return;
@@ -498,9 +618,14 @@ public class FieldPlayer : MonoBehaviour
         float running = Mathf.Clamp01(speed / Mathf.Max(1e-3f, 0.3f * TopSpeed));
         float free = (1f - stanceWeight) * (1f - blockWeight);
         Body.RunArms(running, free);
-        if (blockWeight > 0.001f && opponent != null && opponent.Body != null)
+        FieldPlayer fighting = Fighting(play);
+        if (fighting != null)
         {
-            Body.HandsOn(opponent.Body.Chest(), blockWeight);
+            lastFighting = fighting;
+        }
+        if (blockWeight > 0.001f && lastFighting != null && lastFighting.Body != null)
+        {
+            Body.HandsOn(lastFighting.Body.Chest(), blockWeight);
         }
         if (stanceWeight > 0.001f)
         {
@@ -513,6 +638,9 @@ public class FieldPlayer : MonoBehaviour
                 case StanceHands.OnKnees:
                     Body.HandOnKnee(0, stanceWeight);
                     Body.HandOnKnee(1, stanceWeight);
+                    break;
+                case StanceHands.Ready:
+                    Body.HandsReady(stanceWeight);
                     break;
                 case StanceHands.OnBall:
                     // His right hand on the ball (on the ground in front of him), the left on his knee.
