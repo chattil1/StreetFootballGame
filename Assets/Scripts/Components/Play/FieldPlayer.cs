@@ -62,6 +62,7 @@ public class FieldPlayer : MonoBehaviour
     Quaternion stanceFacing;
     List<Vector3> path;
     int pathSegment;
+    Vector3 legStart;
     bool routeDone;
     bool coverStarted;
     float baseAnimatorSpeed = 1f;
@@ -122,6 +123,13 @@ public class FieldPlayer : MonoBehaviour
     float Acceleration => accelerationMphPerSecond * 0.44704f * UnitsPerMeter;
 
     void Update()
+    {
+        long perfStart = PlayPerf.Now;
+        TimedUpdate();
+        PlayPerf.Add("FieldPlayers", perfStart);
+    }
+
+    void TimedUpdate()
     {
         PlayController play = Play;
         if (play == null)
@@ -307,8 +315,9 @@ public class FieldPlayer : MonoBehaviour
             Vector3 lastDir = (path[path.Count - 1] - path[path.Count - 2]).normalized;
             path.Add(path[path.Count - 1] + lastDir * (runOnYards * Yard));
             pathSegment = 1;
+            legStart = here;
         }
-        Vector3 direction = RouteFollower.Steer(path, ref pathSegment, here, 0.3f * Yard, 1.2f * Yard, out bool finished);
+        Vector3 direction = RouteFollower.Steer(path, ref pathSegment, ref legStart, here, 0f, out bool finished);
         if (finished || OutOfBounds(play, transform.position))
         {
             routeDone = true;
@@ -461,6 +470,13 @@ public class FieldPlayer : MonoBehaviour
     // -----------------------------------------------------------------------------------------------------------
 
     void LateUpdate()
+    {
+        long perfStart = PlayPerf.Now;
+        TimedLateUpdate();
+        PlayPerf.Add("FieldPlayers", perfStart);
+    }
+
+    void TimedLateUpdate()
     {
         PlayController play = Play;
         if (play == null || !Body.Ready)

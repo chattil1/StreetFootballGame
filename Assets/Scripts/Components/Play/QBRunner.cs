@@ -88,6 +88,13 @@ public class QBRunner : MonoBehaviour
 
     void Update()
     {
+        long perfStart = PlayPerf.Now;
+        TimedUpdate();
+        PlayPerf.Add("QBRunner", perfStart);
+    }
+
+    void TimedUpdate()
+    {
         PlayController play = PlayController.Instance;
         if (qb == null || play == null)
         {
@@ -157,6 +164,13 @@ public class QBRunner : MonoBehaviour
     }
 
     void LateUpdate()
+    {
+        long perfStart = PlayPerf.Now;
+        TimedLateUpdate();
+        PlayPerf.Add("QBRunner", perfStart);
+    }
+
+    void TimedLateUpdate()
     {
         PlayController play = PlayController.Instance;
         if (qb == null || play == null)

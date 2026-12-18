@@ -17,10 +17,8 @@ public class WRRouteAI : MonoBehaviour
     public List<Vector3> route = new List<Vector3>();
     [Tooltip("Yards he keeps going past the last waypoint before pulling up.")]
     public float runOnYards = 15f;
-    [Tooltip("Within this many yards of a waypoint he already heads for the next one (rounds the cut a little).")]
-    public float cutLeadYards = 0.35f;
-    [Tooltip("How far ahead along the route (yards) he aims, so he holds the route's line.")]
-    public float lookAheadYards = 1.5f;
+    [Tooltip("Yards short of a leg's full length that he already cuts onto the next leg (0 = at the full length).")]
+    public float cutLeadYards = 0f;
     [Tooltip("Seconds before the ball arrives that he reaches for it (holds Y).")]
     public float catchReachSeconds = 0.9f;
 
@@ -28,6 +26,7 @@ public class WRRouteAI : MonoBehaviour
     QB qb;
     List<Vector3> path;
     int segment;
+    Vector3 legStart;
     bool stopped;
     bool thrownToMe;
     Vector2 frozenStick;
@@ -59,6 +58,13 @@ public class WRRouteAI : MonoBehaviour
     }
 
     void Update()
+    {
+        long perfStart = PlayPerf.Now;
+        TimedUpdate();
+        PlayPerf.Add("WRRouteAI", perfStart);
+    }
+
+    void TimedUpdate()
     {
         if (wr == null)
         {
@@ -127,13 +133,14 @@ public class WRRouteAI : MonoBehaviour
             Vector3 lastDir = path.Count >= 2 ? (path[path.Count - 1] - path[path.Count - 2]).normalized : play.Downfield;
             path.Add(path[path.Count - 1] + lastDir * (runOnYards * yard));
             segment = 1;
+            legStart = here;
         }
         if (Mathf.Abs(Vector3.Dot(transform.position - play.Los, play.Right)) > 25f * yard)
         {
             stopped = true; // (out of bounds)
             return Vector2.zero;
         }
-        return Vector3ToStick(RouteFollower.Steer(path, ref segment, here, cutLeadYards * yard, lookAheadYards * yard, out bool finished));
+        return Vector3ToStick(RouteFollower.Steer(path, ref segment, ref legStart, here, cutLeadYards * yard, out bool finished));
     }
 
     Vector2 Vector3ToStick(Vector3 direction)
@@ -148,39 +155,41 @@ public class WRRouteAI : MonoBehaviour
 }
 
 /// <summary>
-/// Follows a route made of straight segments: aims a short way ahead along the current segment (so he stays on
-/// the line instead of drifting wide), and moves to the next segment as soon as he has run (almost) the length of
-/// this one - measured along the segment, so overshooting the corner never leaves the point behind him (which is
-/// what made receivers circle back around it).
+/// Runs a route as a list of legs: each leg is a direction and a length, taken from the route's points. He runs
+/// each leg straight in its direction (not steering back towards the drawn line), and as soon as he has run the
+/// leg's length - counted from where he actually started that leg - he cuts onto the next one right there, even if
+/// he's a little past the drawn corner (he never runs back to it).
 /// </summary>
 public static class RouteFollower
 {
-    /// <summary>Direction to run (zero once the route is finished).</summary>
-    public static Vector3 Steer(List<Vector3> path, ref int segment, Vector3 here, float cutLead, float lookAhead, out bool finished)
+    /// <summary>
+    /// Direction to run (zero once the route is finished). path[0] is where he started; legStart is where he
+    /// started the current leg (set it to path[0] at the start).
+    /// </summary>
+    public static Vector3 Steer(List<Vector3> path, ref int segment, ref Vector3 legStart, Vector3 here, float cutLead, out bool finished)
     {
         finished = false;
         while (segment < path.Count)
         {
-            Vector3 a = path[segment - 1], b = path[segment];
-            Vector3 ab = b - a;
-            float length = ab.magnitude;
+            Vector3 leg = path[segment] - path[segment - 1];
+            leg.y = 0f;
+            float length = leg.magnitude;
             if (length < 1e-4f)
             {
                 segment++;
                 continue;
             }
-            Vector3 d = ab / length;
-            float along = Vector3.Dot(here - a, d);
-            bool lastSegment = segment == path.Count - 1;
-            if (along >= length - (lastSegment ? 0f : cutLead))
+            Vector3 d = leg / length;
+            Vector3 run = here - legStart;
+            run.y = 0f;
+            bool lastLeg = segment == path.Count - 1;
+            if (Vector3.Dot(run, d) >= length - (lastLeg ? 0f : cutLead))
             {
                 segment++;
+                legStart = here; // the cut happens where he is now
                 continue;
             }
-            Vector3 aim = a + d * Mathf.Min(length, Mathf.Max(0f, along) + lookAhead);
-            Vector3 to = aim - here;
-            to.y = 0f;
-            return to.sqrMagnitude > 1e-8f ? to.normalized : d;
+            return d;
         }
         finished = true;
         return Vector3.zero;

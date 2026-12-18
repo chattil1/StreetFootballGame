@@ -19,6 +19,10 @@ using UnityEngine;
 /// </summary>
 public class ChaseDownTackle : MonoBehaviour
 {
+    /// <summary>How many tackles are in progress (cheap to check every frame, unlike FindObjectOfType).</summary>
+    public static int Active;
+    bool counted;
+
     [Header("Timing (seconds)")]
     [Tooltip("Longest the dive takes (from leaving his feet to his chest hitting the runner). It's usually shorter: just the time to cover the gap at Dive Speed, so he never hangs on the runner's back before the hit lands.")]
     public float diveSeconds = 0.22f;
@@ -508,4 +512,23 @@ public class ChaseDownTackle : MonoBehaviour
             runnerPose.ApplyPose(runnerWeight, Mathf.Lerp(0f, 15f, hangAll) * (1f - fall), legWeight, legBend, 1f, brace, height, fallDirection);
         }
     }
+
+    void OnEnable()
+    {
+        if (!counted)
+        {
+            counted = true;
+            Active++;
+        }
+    }
+
+    void OnDestroy()
+    {
+        if (counted)
+        {
+            counted = false;
+            Active = Mathf.Max(0, Active - 1);
+        }
+    }
 }
+

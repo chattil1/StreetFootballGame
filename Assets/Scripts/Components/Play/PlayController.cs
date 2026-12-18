@@ -604,6 +604,8 @@ public class PlayController : MonoBehaviour
             snapVelocity = (snapAimedAt - snapFrom - 0.5f * T * T * Vector3.down * snapGravity) / T;
         }
         PlayFlow.ShowBanner("HUT!");
+        preSnapReport = $"before the snap: {preSnapFrames / Mathf.Max(1e-3f, preSnapSeconds):F0} fps, " + PlayPerf.Report(preSnapFrames);
+        PlayPerf.Reset();
         StartCoroutine(SnapCheck());
     }
 
@@ -626,11 +628,13 @@ public class PlayController : MonoBehaviour
         System.Text.StringBuilder report = new System.Text.StringBuilder("Snap check (yards from where he lined up / speed over the last quarter second):");
         float next = 0.25f;
         int slowFrames = 0;
+        int frames = 0;
         float worstFrame = 0f;
         while (Time.time - SnapTime < 1.55f)
         {
             yield return null;
             float dt = Time.unscaledDeltaTime;
+            frames++;
             if (dt > 0.08f)
             {
                 slowFrames++;
@@ -653,11 +657,33 @@ public class PlayController : MonoBehaviour
             }
         }
         report.Append($"\n  slow frames: {slowFrames} (worst {worstFrame * 1000f:F0} ms). Frame rate now {1f / Mathf.Max(1e-4f, Time.smoothDeltaTime):F0} fps.");
+        report.Append($"\n  {preSnapReport}");
+        report.Append($"\n  after the snap: {frames / 1.55f:F0} fps, " + PlayPerf.Report(frames));
         Debug.Log(report.ToString());
     }
 
     void Update()
     {
+        long perfStart = PlayPerf.Now;
+        TimedUpdate();
+        PlayPerf.Add("PlayController", perfStart);
+    }
+
+    int preSnapFrames;
+    float preSnapSeconds;
+    string preSnapReport = "";
+
+    void TimedUpdate()
+    {
+        if (state == State.PreSnap)
+        {
+            if (preSnapFrames == 0)
+            {
+                PlayPerf.Reset();
+            }
+            preSnapFrames++;
+            preSnapSeconds += Time.unscaledDeltaTime;
+        }
         if (qb == null)
         {
             return;
@@ -688,11 +714,18 @@ public class PlayController : MonoBehaviour
         }
         bool caught = (wrX != null && wrX.caughtFootball != null) || (wrB != null && wrB.caughtFootball != null);
         bool incomplete = qb.thrown && !caught && qb.interceptedBy == null && Time.time - qb.GetTimeThrown() > qb.GetTimeToCatch() + 0.75f;
-        bool tackled = FindObjectOfType<ChaseDownTackle>() != null && Time.time - SnapTime > 0.5f;
+        bool tackled = ChaseDownTackle.Active > 0 && Time.time - SnapTime > 0.5f;
         PlayOver = qb.interceptedBy != null || incomplete || tackled;
     }
 
     void LateUpdate()
+    {
+        long perfStart = PlayPerf.Now;
+        TimedLateUpdate();
+        PlayPerf.Add("PlayController", perfStart);
+    }
+
+    void TimedLateUpdate()
     {
         if (football != null)
         {

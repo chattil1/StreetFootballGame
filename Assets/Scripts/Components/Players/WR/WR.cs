@@ -1088,6 +1088,13 @@ public class WR : MonoBehaviour
     // Update is called once per frame
     void Update()
     {
+        long perfStart = PlayPerf.Now;
+        TimedUpdate();
+        PlayPerf.Add("WR", perfStart);
+    }
+
+    void TimedUpdate()
+    {
         if (aiControlled)
         {
             ApplyAiInput();
@@ -1944,7 +1951,14 @@ public class WR : MonoBehaviour
         }
         return expectedTarget;
     }
-    private void FixedUpdate()
+    void FixedUpdate()
+    {
+        long perfStart = PlayPerf.Now;
+        TimedFixedUpdate();
+        PlayPerf.Add("WR", perfStart);
+    }
+
+    void TimedFixedUpdate()
     {
         ScaleRunSpeedToPlayerSize();
         ApplyScaledAirGravity();
@@ -3059,7 +3073,14 @@ public class WR : MonoBehaviour
     }
 
     
-    void LateUpdate() {
+    void LateUpdate()
+    {
+        long perfStart = PlayPerf.Now;
+        TimedLateUpdate();
+        PlayPerf.Add("WR", perfStart);
+    }
+
+    void TimedLateUpdate() {
         if (amountRotated >= rotationAmount)
         {
             wrRotatedFully = true;

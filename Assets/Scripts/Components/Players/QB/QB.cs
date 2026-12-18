@@ -338,7 +338,14 @@ public class QB : MonoBehaviour
     public Animator GetAnimator() {
         return GetComponent<Animator>();
     }
-    private void LateUpdate()
+    void LateUpdate()
+    {
+        long perfStart = PlayPerf.Now;
+        TimedLateUpdate();
+        PlayPerf.Add("QB", perfStart);
+    }
+
+    void TimedLateUpdate()
     {
         UpdateInAirCamera();
         float timeToCatchCamera = 0f;
@@ -1177,7 +1184,14 @@ public class QB : MonoBehaviour
     /// The thrown ball's extra gravity (BallGravityMultiplier), so it falls like a real football at this scale.
     /// The throw's velocities are worked out with the same gravity. Stops once it's caught (kinematic).
     /// </summary>
-    private void FixedUpdate()
+    void FixedUpdate()
+    {
+        long perfStart = PlayPerf.Now;
+        TimedFixedUpdate();
+        PlayPerf.Add("QB", perfStart);
+    }
+
+    void TimedFixedUpdate()
     {
         if (!thrown || parentFootballPosition == null)
         {
@@ -1451,6 +1465,13 @@ public class QB : MonoBehaviour
         return targetPosition;
     }
     void Update()
+    {
+        long perfStart = PlayPerf.Now;
+        TimedUpdate();
+        PlayPerf.Add("QB", perfStart);
+    }
+
+    void TimedUpdate()
     {
         // Full-team play: line everyone up (ball in the center's hand) as soon as the players are built.
         PlayController.EnsureSetUp(this);

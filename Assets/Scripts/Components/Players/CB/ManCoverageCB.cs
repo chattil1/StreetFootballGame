@@ -306,6 +306,13 @@ public class ManCoverageCB : MonoBehaviour
 
     void FixedUpdate()
     {
+        long perfStart = PlayPerf.Now;
+        TimedFixedUpdate();
+        PlayPerf.Add("CB", perfStart);
+    }
+
+    void TimedFixedUpdate()
+    {
         if (coveredReceiver == null || body == null)
         {
             return;
@@ -748,6 +755,13 @@ public class ManCoverageCB : MonoBehaviour
     // ---------------------------------------------------------------------------------------------------------
 
     void LateUpdate()
+    {
+        long perfStart = PlayPerf.Now;
+        TimedLateUpdate();
+        PlayPerf.Add("CB", perfStart);
+    }
+
+    void TimedLateUpdate()
     {
         if (coveredReceiver == null || !FindArmBones())
         {
