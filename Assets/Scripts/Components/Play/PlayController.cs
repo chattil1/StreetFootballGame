@@ -520,6 +520,8 @@ public class PlayController : MonoBehaviour
             BallRestSpot = Los;
         }
 
+        DressTeams(cbX, cbB);
+
         if (showRings)
         {
             foreach (FieldPlayer p in Players)
@@ -581,6 +583,61 @@ public class PlayController : MonoBehaviour
         {
             football.localScale = ballWorldScale;
         }
+    }
+
+    [Tooltip("Team uniforms, jersey numbers and skin tones (Uniforms.cs): offense Blue (West Coast), defense Red (Texas).")]
+    public bool dressTeams = true;
+
+    /// <summary>Jersey numbers by position (NFL-style).</summary>
+    static readonly Dictionary<string, int> Numbers = new Dictionary<string, int>
+    {
+        { "QB", 7 }, { "RB", 24 }, { "WRX", 1 }, { "WRB", 11 }, { "Slot WR", 13 }, { "TE", 87 },
+        { "LT", 71 }, { "LG", 65 }, { "C", 52 }, { "RG", 66 }, { "RT", 77 },
+        { "LE", 91 }, { "DT", 99 }, { "RE", 94 }, { "ROLB", 55 }, { "RMLB", 54 }, { "LMLB", 45 },
+        { "Nickel", 23 }, { "SS", 31 }, { "FS", 21 }, { "CB (on X)", 2 }, { "CB (on Z)", 24 },
+    };
+
+    /// <summary>Skin tones: a spread across each roster (0 = darkest .. 1 = lightest), different for every player.</summary>
+    static float SkinTone(string name)
+    {
+        int hash = 17;
+        foreach (char c in name) hash = hash * 31 + c;
+        float[] tones = { 0.05f, 0.18f, 0.3f, 0.42f, 0.55f, 0.68f, 0.8f, 0.92f, 1f, 0.25f, 0.6f };
+        return tones[Mathf.Abs(hash) % tones.Length];
+    }
+
+    void DressTeams(ManCoverageCB cbX, ManCoverageCB cbB)
+    {
+        if (!dressTeams)
+        {
+            return;
+        }
+        float started = Time.realtimeSinceStartup;
+        void Dress(GameObject player, string key, bool blue)
+        {
+            if (player == null) return;
+            int number = Numbers.TryGetValue(key, out int n) ? n : 0;
+            try
+            {
+                Uniforms.Dress(player, blue ? Uniforms.Blue : Uniforms.Red, number, SkinTone(key + (blue ? "B" : "R")));
+            }
+            catch (System.Exception e)
+            {
+                Debug.LogWarning($"Uniforms: couldn't dress {player.name}: {e.Message}");
+            }
+        }
+        // (WRX / WRB first: their own bodies standing as the game left them give the cleanest map of where the
+        // numbers go; the copies made from them share that map.)
+        if (wrX != null) Dress(wrX.gameObject, "WRX", true);
+        if (wrB != null) Dress(wrB.gameObject, "WRB", true);
+        Dress(qb.gameObject, "QB", true);
+        if (cbX != null) Dress(cbX.gameObject, "CB (on X)", false);
+        if (cbB != null) Dress(cbB.gameObject, "CB (on Z)", false);
+        foreach (FieldPlayer p in Players)
+        {
+            Dress(p.gameObject, p.positionName, p.offense);
+        }
+        Debug.Log($"Uniforms: dressed both teams in {(Time.realtimeSinceStartup - started) * 1000f:F0} ms.");
     }
 
     Quaternion BallRestRotation()

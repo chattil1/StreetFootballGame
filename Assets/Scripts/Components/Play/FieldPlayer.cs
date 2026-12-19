@@ -167,6 +167,11 @@ public class FieldPlayer : MonoBehaviour
         {
             accel *= 2.5f;
         }
+        if (job == Job.PassRush && !lockedUp && turn > 15f)
+        {
+            // A rusher bends his path hard at the QB (no wide loop).
+            accel = Acceleration * 5f;
+        }
         if (job == Job.Route && turn > 30f)
         {
             // A route's cut: plant and go - a sharp change of direction, giving up some speed through it.
@@ -400,7 +405,10 @@ public class FieldPlayer : MonoBehaviour
                 return Vector3.ClampMagnitude(want, TopSpeed * 0.6f);
             }
         }
-        return Pursue(qbT, play.QBVelocity, 0f, TopSpeed);
+        // Straight at the QB, leading him only a little (a long lead sent him wide, running past the QB's drop).
+        float lead = Mathf.Min(0.3f, toQb.magnitude / Mathf.Max(1e-3f, TopSpeed));
+        Vector3 aim = Flat(qbT.position + play.QBVelocity * lead - transform.position);
+        return aim.sqrMagnitude > 1e-4f ? aim.normalized * TopSpeed : Vector3.zero;
     }
 
     void StartSack(PlayController play)
