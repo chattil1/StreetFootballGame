@@ -124,13 +124,57 @@ public class PlayFlow : MonoBehaviour
         return root.name == "UMAEditorContext" || (root.gameObject.hideFlags & HideFlags.DontSave) != 0;
     }
 
+    /// <summary>The generators that were missing their MeshCombiner / TextureMerge when Play started (UMA's
+    /// Recipe Editor context makes one like that, with a tiny 256 atlas and editor settings). Players never build
+    /// with these: they're moved to the proper generator.</summary>
+    static readonly System.Collections.Generic.HashSet<UMA.UMAGeneratorBase> brokenGenerators = new System.Collections.Generic.HashSet<UMA.UMAGeneratorBase>();
+
+    static UMA.UMAGeneratorBase GeneratorOf(UMA.UMAContextBase context)
+    {
+        UMA.UMAGeneratorBase generator = context.GetComponentInChildren<UMA.UMAGeneratorBase>();
+        if (generator == null && context.transform.root != null)
+        {
+            generator = context.transform.root.GetComponentInChildren<UMA.UMAGeneratorBase>();
+        }
+        return generator;
+    }
+
+    static bool IsComplete(UMA.UMAGeneratorBase generator)
+    {
+        UMA.UMAGeneratorBuiltin builtin = generator as UMA.UMAGeneratorBuiltin;
+        return generator != null && generator.textureMerge != null && (builtin == null || builtin.meshCombiner != null)
+               && !brokenGenerators.Contains(generator);
+    }
+
+    static bool IsCompleteContext(UMA.UMAContextBase context)
+    {
+        bool complete = IsComplete(GeneratorOf(context));
+        if (!complete)
+        {
+            Debug.LogWarning("PlayFlow: the scene's UMA context '" + context.transform.root.name + "/" + context.name +
+                             "' has a generator without a MeshCombiner or TextureMerge (UMA's Recipe Editor makes one like that). " +
+                             "Using the full UMA_GLIB instead. You can delete that object from the scene.");
+        }
+        return complete;
+    }
+
     static void PrepareUMA()
     {
+        foreach (UMA.UMAGeneratorBase generator in Resources.FindObjectsOfTypeAll<UMA.UMAGeneratorBase>())
+        {
+            UMA.UMAGeneratorBuiltin builtin = generator as UMA.UMAGeneratorBuiltin;
+            if (generator != null && generator.gameObject.scene.IsValid()
+                && (generator.textureMerge == null || builtin != null && builtin.meshCombiner == null))
+            {
+                brokenGenerators.Add(generator);
+            }
+        }
+
         UMA.UMAContextBase sceneContext = null;
         foreach (UMA.UMAContextBase context in Resources.FindObjectsOfTypeAll<UMA.UMAContextBase>())
         {
             if (context != null && context != runtimeContext && context.gameObject.scene == SceneManager.GetActiveScene()
-                && context.isActiveAndEnabled && !IsEditorOnlyContext(context))
+                && context.isActiveAndEnabled && !IsEditorOnlyContext(context) && IsCompleteContext(context))
             {
                 sceneContext = context;
                 break;
@@ -197,17 +241,22 @@ public class PlayFlow : MonoBehaviour
                 {
                     continue;
                 }
-                if (avatar.umaGenerator == null || avatar.umaGenerator != activeGenerator && IsEditorOnlyGenerator(avatar.umaGenerator))
+                if (avatar.umaGenerator == null || avatar.umaGenerator != activeGenerator && IsBadGenerator(avatar.umaGenerator))
                 {
                     avatar.umaGenerator = activeGenerator;
                 }
                 if (avatar.umaData != null && avatar.umaData.umaGenerator != null && avatar.umaData.umaGenerator != activeGenerator
-                    && IsEditorOnlyGenerator(avatar.umaData.umaGenerator))
+                    && IsBadGenerator(avatar.umaData.umaGenerator))
                 {
                     avatar.umaData.umaGenerator = activeGenerator;
                 }
             }
         }
+    }
+
+    static bool IsBadGenerator(UMA.UMAGeneratorBase generator)
+    {
+        return brokenGenerators.Contains(generator) || IsEditorOnlyGenerator(generator);
     }
 
     static bool IsEditorOnlyGenerator(UMA.UMAGeneratorBase generator)
@@ -223,6 +272,15 @@ public class PlayFlow : MonoBehaviour
         if (generator.textureMerge == null && activeGenerator != null && activeGenerator.textureMerge != null)
         {
             generator.textureMerge = activeGenerator.textureMerge;
+        }
+        if (generator.textureMerge == null)
+        {
+            GameObject prefab = Resources.Load<GameObject>("Prefabs/UMA_GLIB_Runtime");
+            UMA.UMAGeneratorBase prefabGenerator = prefab != null ? prefab.GetComponentInChildren<UMA.UMAGeneratorBase>(true) : null;
+            if (prefabGenerator != null)
+            {
+                generator.textureMerge = prefabGenerator.textureMerge;
+            }
         }
         UMA.UMAGeneratorBuiltin builtin = generator as UMA.UMAGeneratorBuiltin;
         if (builtin != null && builtin.meshCombiner == null)

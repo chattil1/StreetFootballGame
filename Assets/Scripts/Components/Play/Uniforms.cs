@@ -7,7 +7,7 @@ using UnityEngine;
 /// Every player wears the UMA NA football uniform, baked by UMA into one texture atlas per body. This takes that
 /// atlas and makes each player his own copy of it:
 ///  - team colors: the uniform's navy (jersey, helmet, socks, belt) is repainted in the team color, keeping its
-///    shading (Blue: a West Coast college royal blue with gold numbers; Red: a Texas crimson with white numbers);
+///    shading (Blue: navy with white numbers trimmed in gold; Red: a Texas crimson with white numbers);
 ///  - his number, front and back, painted onto the jersey (block digits, found on the jersey from the body's own
 ///    mesh - which texels are on the front / back of the chest - so they sit right and aren't mirrored);
 ///  - his skin tone (from a range, so the players don't all look alike).
@@ -24,9 +24,9 @@ public static class Uniforms
 
     public static readonly Team Blue = new Team
     {
-        primary = new Color32(39, 116, 214, 255),     // West Coast royal blue
-        numbers = new Color32(255, 199, 44, 255),     // gold
-        numberTrim = new Color32(255, 255, 255, 255),
+        primary = new Color32(22, 36, 72, 255),       // navy (the uniform's own navy, kept)
+        numbers = new Color32(255, 255, 255, 255),    // white
+        numberTrim = new Color32(255, 199, 44, 255),  // gold trim
     };
 
     public static readonly Team Red = new Team
