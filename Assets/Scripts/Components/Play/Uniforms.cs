@@ -57,8 +57,10 @@ public static class Uniforms
     const float BackNumberHeight = 0.125f, BackNumberBelow = 0.095f;
     const float DigitWidth = 0.5f, DigitGap = 0.06f, NumberTrim = 0.05f;   // fractions of the number's height
 
-    /// <summary>Dress a player: team colors, his number, skin tone (0 = darkest .. 1 = lightest).</summary>
-    public static void Dress(GameObject player, Team team, int number, float skinTone)
+    /// <summary>Dress a player: team colors, his number, skin tone (0 = darkest .. 1 = lightest). backNumberLower
+    /// moves his back number further down his back (a fraction of his height) - for a player bent far over (the
+    /// center over the ball), whose upper back folds away from view so the number would look too high.</summary>
+    public static void Dress(GameObject player, Team team, int number, float skinTone, float backNumberLower = 0f)
     {
         SkinnedMeshRenderer body = null;
         foreach (SkinnedMeshRenderer smr in player.GetComponentsInChildren<SkinnedMeshRenderer>(true))
@@ -120,7 +122,7 @@ public static class Uniforms
         materials[0] = material;
         body.sharedMaterials = materials;
 
-        AddNumbers(player.transform, body, number, team);
+        AddNumbers(player.transform, body, number, team, backNumberLower);
     }
 
     /// <summary>Navy -> team color, keeping the shading (and the fabric detail).</summary>
@@ -181,7 +183,7 @@ public static class Uniforms
     /// skinned mesh that follows his bones, pushed out a hair along their normals, with UVs laid out over the
     /// number (centred between his shoulders, read the right way round from in front / behind).
     /// </summary>
-    static void AddNumbers(Transform root, SkinnedMeshRenderer body, int number, Team team)
+    static void AddNumbers(Transform root, SkinnedMeshRenderer body, int number, Team team, float backNumberLower)
     {
         Transform old = body.transform.Find("Jersey Numbers");
         if (old != null)
@@ -238,7 +240,7 @@ public static class Uniforms
         {
             bool front = side == 0;
             float h = front ? FrontNumberHeight : BackNumberHeight;
-            float centreAlong = -(front ? FrontNumberBelow : BackNumberBelow);
+            float centreAlong = -(front ? FrontNumberBelow : BackNumberBelow + backNumberLower);
             float halfW = 0.5f * boxW * h, halfH = 0.5f * boxH * h;
             for (int k = 0; k + 2 < triangles.Length; k += 3)
             {

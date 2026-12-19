@@ -606,6 +606,9 @@ public class PlayController : MonoBehaviour
         return tones[Mathf.Abs(hash) % tones.Length];
     }
 
+    [Tooltip("How much lower the center's back number sits (fraction of his height): he's bent far over the ball.")]
+    public float centerBackNumberLower = 0.04f;
+
     void DressTeams(ManCoverageCB cbX, ManCoverageCB cbB)
     {
         if (!dressTeams)
@@ -619,7 +622,10 @@ public class PlayController : MonoBehaviour
             int number = Numbers.TryGetValue(key, out int n) ? n : 0;
             try
             {
-                Uniforms.Dress(player, blue ? Uniforms.Blue : Uniforms.Red, number, SkinTone(key + (blue ? "B" : "R")));
+                // (The center is bent over the ball 65 degrees, twice the other linemen: his upper back folds away from
+                // a camera behind him, so his back number goes a little lower to read like theirs.)
+                float backLower = key == "C" ? centerBackNumberLower : 0f;
+                Uniforms.Dress(player, blue ? Uniforms.Blue : Uniforms.Red, number, SkinTone(key + (blue ? "B" : "R")), backLower);
             }
             catch (System.Exception e)
             {
