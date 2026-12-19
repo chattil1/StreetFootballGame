@@ -57,6 +57,9 @@ public class FieldPlayer : MonoBehaviour
     [Tooltip("Pass set: yards he steps back at the snap (and out, for tackles).")]
     public float passSetDepthYards = 0.4f;
     public float passSetOutYards = 0f;
+    [Tooltip("Pass set posture after the snap (offensive linemen): hips drop (fraction of height) and forward bend (degrees).")]
+    public float passSetCrouch = 0.15f;
+    public float passSetBend = 24f;
 
     public Vector3 Velocity { get; private set; }
     public ProceduralBody Body { get; private set; }
@@ -73,6 +76,7 @@ public class FieldPlayer : MonoBehaviour
     bool coverStarted;
     float baseAnimatorSpeed = 1f;
     float stanceWeight = 1f;
+    float setWeight;
     FieldPlayer lastFighting;
     float blockWeight;
     FieldPlayer blockTarget;      // linemen: who he's blocking right now (his man, or helping when his man drops)
@@ -606,17 +610,22 @@ public class FieldPlayer : MonoBehaviour
         stanceWeight = play.Snapped ? Mathf.MoveTowards(stanceWeight, 0f, dt / 0.25f) : 1f;
         bool engaged = Engaged(play);
         blockWeight = Mathf.MoveTowards(blockWeight, engaged ? 1f : 0f, dt / 0.2f);
+        // Offensive linemen stay in their pass set after the snap (knees bent, butt down, chest over their knees,
+        // hands up ready to punch) instead of standing up.
+        bool passPro = offense && (job == Job.PassBlock || job == Job.Snapper);
+        setWeight = Mathf.MoveTowards(setWeight, passPro && play.Snapped ? 1f : 0f, dt / 0.2f);
 
-        float crouch = Mathf.Max(stanceCrouch * stanceWeight, 0.09f * blockWeight);
-        float bend = Mathf.Max(stanceBend * stanceWeight, 20f * blockWeight);
-        float headUp = Mathf.Max(stanceHeadUp * stanceWeight, 12f * blockWeight);
+        float crouch = Mathf.Max(stanceCrouch * stanceWeight, Mathf.Max(0.09f * blockWeight, passSetCrouch * setWeight));
+        float bend = Mathf.Max(stanceBend * stanceWeight, Mathf.Max(20f * blockWeight, passSetBend * setWeight));
+        float headUp = Mathf.Max(stanceHeadUp * stanceWeight, Mathf.Max(12f * blockWeight, 20f * setWeight));
         Body.Crouch(crouch, 1f);
         Body.BendSpine(bend, headUp, 1f);
 
         float speed = Velocity.magnitude;
         float running = Mathf.Clamp01(speed / Mathf.Max(1e-3f, 0.3f * TopSpeed));
         float free = (1f - stanceWeight) * (1f - blockWeight);
-        Body.RunArms(running, free);
+        Body.RunArms(running, free * (1f - setWeight));
+        Body.HandsPassSet(free * setWeight);
         FieldPlayer fighting = Fighting(play);
         if (fighting != null)
         {

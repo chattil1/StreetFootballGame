@@ -285,6 +285,22 @@ public class ProceduralBody
         ReachArm(i, target, -forward * 0.3f + right * (Side(i) * 0.8f), weight);
     }
 
+    /// <summary>Pass set: both hands up in front of his chest, elbows in, ready to punch.</summary>
+    public void HandsPassSet(float weight)
+    {
+        if (!Ready || weight <= 0.001f)
+        {
+            return;
+        }
+        Vector3 forward = Forward, right = Right;
+        for (int i = 0; i < 2; i++)
+        {
+            float side = Side(i);
+            Vector3 target = upperArm[i].position + forward * (0.55f * armLength) - Vector3.up * (0.3f * armLength) - right * (side * 0.05f * armLength);
+            ReachArm(i, target, -forward * 0.5f + right * (side * 0.5f) - Vector3.up * 0.6f, weight);
+        }
+    }
+
     /// <summary>Both hands up in front of his waist, elbows bent and out (a linebacker's / DB's ready position).</summary>
     public void HandsReady(float weight)
     {
