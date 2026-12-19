@@ -57,6 +57,12 @@ public class SackTackle : MonoBehaviour
     int ballArm = -1;
     float qbAnimatorSpeed = 1f, myAnimatorSpeed = 1f;
 
+    // Where Update put the QB this frame: re-applied after the animators (LatePose), in case anything else
+    // (root motion, another script) moved or turned him in between - he has to stay on his way down.
+    Vector3 qbPlacedPosition;
+    Quaternion qbPlacedRotation;
+    bool qbPlaced, reportedOverride, reportedRest;
+
     // Current frame (from Update, used by LatePose)
     Vector3 qbHipsNow;
     float driveU, fallU;
@@ -76,6 +82,10 @@ public class SackTackle : MonoBehaviour
         myAnimator = GetComponent<Animator>();
         qbAnimator = qb.GetComponent<Animator>();
         qbPose = new ProceduralBody(qb, qbAnimator);
+        if (qbAnimator != null)
+        {
+            qbAnimator.applyRootMotion = false; // (the sack places him; his animation mustn't move or turn him)
+        }
         startTime = Time.time;
         if (!counted)
         {
@@ -167,6 +177,9 @@ public class SackTackle : MonoBehaviour
         qbHipsNow = new Vector3(qbHips0.x, qbGround + hipsHeight, qbHips0.z) + drive * pushed;
         Vector3 qbRoot = qbHipsNow - (qbRotation * Quaternion.Inverse(qbRot0)) * qbHipsOffset0;
         Place(qb, qbBody, qbRoot, qbRotation);
+        qbPlacedPosition = qbRoot;
+        qbPlacedRotation = qbRotation;
+        qbPlaced = true;
 
         // Tackler: drives through him, then rides him down, ending on top of his midsection.
         Vector3 onTop = qbHipsNow - drive * (0.3f * height) + Vector3.up * (0.13f * height);
@@ -264,6 +277,22 @@ public class SackTackle : MonoBehaviour
             return;
         }
         float tc = Time.time - contactTime;
+        if (qbPlaced)
+        {
+            float moved = Vector3.Distance(qb.position, qbPlacedPosition);
+            float turned = Quaternion.Angle(qb.rotation, qbPlacedRotation);
+            if ((moved > 0.01f * height || turned > 1f) && !reportedOverride)
+            {
+                reportedOverride = true;
+                Debug.Log($"Sack: something moved the QB after the sack placed him ({moved / (height / 1.88f):F2} m, {turned:F0} deg) - put back.");
+            }
+            Place(qb, qbBody, qbPlacedPosition, qbPlacedRotation);
+        }
+        if (!reportedRest && tc > driveSeconds + fallSeconds + 0.5f)
+        {
+            reportedRest = true;
+            Debug.Log($"Sack: QB at rest {Vector3.Angle(qb.up, Vector3.up):F0} deg over, hips {(qbPose.hips.position.y - qbGround) / height:F2} of his height off the turf.");
+        }
         float w = Ease(tc / 0.06f);
         Vector3 qbFwd = qbPose.ForwardRaw;
         Vector3 qbUp = qb.up;
