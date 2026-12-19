@@ -165,11 +165,72 @@ public class PlayFlow : MonoBehaviour
             }
         }
 
+        // The generator the players must build with: the one on the active (scene or runtime) context.
+        UMA.UMAGeneratorBase activeGenerator = null;
+        if (UMA.UMAContextBase.Instance != null)
+        {
+            activeGenerator = UMA.UMAContextBase.Instance.GetComponentInChildren<UMA.UMAGeneratorBase>();
+            if (activeGenerator == null && UMA.UMAContextBase.Instance.transform.root != null)
+            {
+                activeGenerator = UMA.UMAContextBase.Instance.transform.root.GetComponentInChildren<UMA.UMAGeneratorBase>();
+            }
+        }
+
         foreach (UMA.UMAGeneratorBase generator in Resources.FindObjectsOfTypeAll<UMA.UMAGeneratorBase>())
         {
             if (generator != null && generator.gameObject.scene.IsValid())
             {
                 generator.convertRenderTexture = true;
+                RepairGenerator(generator, activeGenerator);
+            }
+        }
+
+        // UMA's Recipe Editor leaves a hidden "UMAEditorContext" (its generator has no MeshCombiner / TextureMerge)
+        // that survives into Play mode. A player that picked that generator built no mesh (invisible, and
+        // "no MeshCombiner specified" / NullReferenceException in UMAGeneratorBuiltin). Point every player at the
+        // active generator instead.
+        if (activeGenerator != null)
+        {
+            foreach (UMA.CharacterSystem.DynamicCharacterAvatar avatar in Resources.FindObjectsOfTypeAll<UMA.CharacterSystem.DynamicCharacterAvatar>())
+            {
+                if (avatar == null || !avatar.gameObject.scene.IsValid())
+                {
+                    continue;
+                }
+                if (avatar.umaGenerator == null || avatar.umaGenerator != activeGenerator && IsEditorOnlyGenerator(avatar.umaGenerator))
+                {
+                    avatar.umaGenerator = activeGenerator;
+                }
+                if (avatar.umaData != null && avatar.umaData.umaGenerator != null && avatar.umaData.umaGenerator != activeGenerator
+                    && IsEditorOnlyGenerator(avatar.umaData.umaGenerator))
+                {
+                    avatar.umaData.umaGenerator = activeGenerator;
+                }
+            }
+        }
+    }
+
+    static bool IsEditorOnlyGenerator(UMA.UMAGeneratorBase generator)
+    {
+        Transform root = generator.transform.root;
+        return root.name == "UMAEditorContext" || (root.gameObject.hideFlags & HideFlags.DontSave) != 0;
+    }
+
+    /// <summary>Gives a generator that is missing its MeshCombiner or TextureMerge the ones it needs (so it can't
+    /// build invisible bodies or throw), taking the TextureMerge from the active generator.</summary>
+    static void RepairGenerator(UMA.UMAGeneratorBase generator, UMA.UMAGeneratorBase activeGenerator)
+    {
+        if (generator.textureMerge == null && activeGenerator != null && activeGenerator.textureMerge != null)
+        {
+            generator.textureMerge = activeGenerator.textureMerge;
+        }
+        UMA.UMAGeneratorBuiltin builtin = generator as UMA.UMAGeneratorBuiltin;
+        if (builtin != null && builtin.meshCombiner == null)
+        {
+            builtin.meshCombiner = builtin.GetComponent<UMA.UMAMeshCombiner>();
+            if (builtin.meshCombiner == null)
+            {
+                builtin.meshCombiner = builtin.gameObject.AddComponent<UMA.UMADefaultMeshCombiner>();
             }
         }
     }

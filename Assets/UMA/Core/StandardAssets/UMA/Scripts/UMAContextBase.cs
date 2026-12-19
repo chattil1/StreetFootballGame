@@ -300,9 +300,13 @@ namespace UMA
 				GO.name = "UMAContext";
 				GO.transform.parent = EditorUMAContextBase.transform;
 				context = GO.AddComponent<UMAGlobalContext>();
-				GO.AddComponent<UMADefaultMeshCombiner>();
+				var combiner = GO.AddComponent<UMADefaultMeshCombiner>();
 
 				var gen = GO.AddComponent<UMAGenerator>();
+				// (These were left unset, so the editor context's generator threw "no MeshCombiner specified" /
+				// NullReferenceExceptions and built invisible bodies.)
+				gen.meshCombiner = combiner;
+				gen.textureMerge = UnityEditor.AssetDatabase.LoadAssetAtPath<TextureMerge>("Assets/UMA/Core/StandardAssets/UMA/Atlas/TextureMerge.asset");
 				gen.fitAtlas = true;
 				gen.SharperFitTextures = true;
 				gen.AtlasOverflowFitMethod = UMAGeneratorBase.FitMethod.BestFitSquare;
