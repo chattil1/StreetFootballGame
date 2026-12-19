@@ -55,13 +55,15 @@ namespace UMA
 
             if (umaData.atlasResolutionScale <= 0) umaData.atlasResolutionScale = 1f;
             var textureMerge = umaGenerator.textureMerge;
-            textureMerge.RefreshMaterials();
             if (textureMerge == null)
             {
+                // (Happens for the editor-time preview UMA rebuilds after a script reload, when the editor context's
+                // generator has no TextureMerge: skip the atlas instead of throwing a NullReferenceException.)
                 if (Debug.isDebugBuild)
-                    Debug.LogError("TextureMerge is null!");
-                // yield return null;
+                    Debug.LogWarning("TextureMerge is null - skipping texture processing for " + (umaData != null ? umaData.name : "UMA") + ".");
+                return;
             }
+            textureMerge.RefreshMaterials();
             try
             {
                 for (int atlasIndex = umaData.generatedMaterials.materials.Count - 1; atlasIndex >= 0; atlasIndex--)
