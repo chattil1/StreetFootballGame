@@ -13,7 +13,7 @@ using UnityEngine;
 ///    from the ID'd Mike) and the QB; if his man drops, help a teammate.
 ///  - Route: run the route's waypoints, then keep going a little and pull up.
 ///  - PassRush: rush the QB; lock up with his blocker if he has one (driving him back), and if he's free, sack
-///    the QB (ChaseDownTackle) once he's within dive range with the ball still in the QB's hands.
+///    the QB (SackTackle) once he's within dive range with the ball still in the QB's hands.
 ///  - ManCover: stay with his man (a reaction-time behind, a cushion deeper and inside).
 ///  - DeepZone: free safety, deep middle, deeper than the deepest receiver.
 ///  - Spy: mirror the QB 5 yards off the line; chase him if he crosses it.
@@ -78,7 +78,7 @@ public class FieldPlayer : MonoBehaviour
     FieldPlayer blockTarget;      // linemen: who he's blocking right now (his man, or helping when his man drops)
     bool lockedUp;                // rushers: engaged with his blocker
     float lockedSince;
-    ChaseDownTackle sack;         // rushers: the sack in progress
+    SackTackle sack;              // rushers: the sack in progress
     readonly List<(float time, Vector3 position, Vector3 velocity)> history = new List<(float, Vector3, Vector3)>();
     Vector3 lastManPosition;
     bool hasLastManPosition;
@@ -357,7 +357,7 @@ public class FieldPlayer : MonoBehaviour
     /// <summary>
     /// Rushing the QB: straight at him (leading his movement). With a blocker assigned he runs into him and they
     /// lock up - he keeps driving him back towards the QB (a collapsing pocket). A free rusher goes all the way and,
-    /// within Dive Range of the QB while the QB still has the ball, takes him down (a sack, ChaseDownTackle).
+    /// within Dive Range of the QB while the QB still has the ball, takes him down (a sack, SackTackle).
     /// </summary>
     Vector3 PassRush(PlayController play, float sinceSnap)
     {
@@ -406,10 +406,9 @@ public class FieldPlayer : MonoBehaviour
         {
             return;
         }
-        sack = gameObject.AddComponent<ChaseDownTackle>();
+        sack = gameObject.AddComponent<SackTackle>();
         Transform ball = play.qb.football != null ? play.qb.football.transform : null;
-        sack.BeginOn(body, play.qb.transform, qbBody, () => play.QBVelocity, play.QBTopSpeed,
-            play.QBGoesDown, () => ball, Body.height, play.GroundY);
+        sack.Begin(body, Body, play.qb.transform, qbBody, play.QBGoesDown, ball, Body.height, play.GroundY);
         Velocity = Vector3.zero;
     }
 

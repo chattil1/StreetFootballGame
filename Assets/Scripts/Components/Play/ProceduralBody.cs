@@ -72,6 +72,38 @@ public class ProceduralBody
 
     public Vector3 Right => Vector3.Cross(Vector3.up, Forward);
 
+    /// <summary>His chest's forward in 3D (not flattened: follows him when he's tipped over).</summary>
+    public Vector3 ForwardRaw => root.TransformDirection(forwardLocal).normalized;
+
+    /// <summary>Two-bone IK for leg i (0 = his left): ankle to target, knee towards kneeDirection, blended by weight.</summary>
+    public void PlaceFoot(int i, Vector3 target, Vector3 kneeDirection, float weight)
+    {
+        if (!Ready || weight <= 0f)
+        {
+            return;
+        }
+        Vector3 hint = leg[i].position + kneeDirection.normalized * legLength;
+        ManCoverageCB.SolveArm(upLeg[i], leg[i], foot[i], target, hint, Mathf.Clamp01(weight));
+    }
+
+    /// <summary>Bends his spine about an axis of your choice (degrees spread over the spine bones), head by headDegrees.</summary>
+    public void BendSpineAbout(Vector3 axis, float degrees, float headDegrees)
+    {
+        if (!Ready)
+        {
+            return;
+        }
+        float perBone = degrees / spine.Count;
+        foreach (Transform bone in spine)
+        {
+            Turn(bone, Quaternion.AngleAxis(perBone, axis));
+        }
+        if (neck != null && Mathf.Abs(headDegrees) > 0.01f)
+        {
+            Turn(neck, Quaternion.AngleAxis(headDegrees, axis));
+        }
+    }
+
     bool TryFind()
     {
         if (Time.time < nextSearch)
@@ -150,7 +182,7 @@ public class ProceduralBody
     }
 
     /// <summary>Applies a turn (world space) to a bone, once per frame per bone.</summary>
-    void Turn(Transform bone, Quaternion worldTurn)
+    public void Turn(Transform bone, Quaternion worldTurn)
     {
         if (setRotation.TryGetValue(bone, out Quaternion last) && Quaternion.Angle(bone.localRotation, last) < 0.01f)
         {

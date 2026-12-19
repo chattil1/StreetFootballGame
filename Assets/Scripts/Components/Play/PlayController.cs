@@ -882,7 +882,7 @@ public class PlayController : MonoBehaviour
         }
         bool caught = (wrX != null && wrX.caughtFootball != null) || (wrB != null && wrB.caughtFootball != null);
         bool incomplete = qb.thrown && !caught && qb.interceptedBy == null && Time.time - qb.GetTimeThrown() > qb.GetTimeToCatch() + 0.75f;
-        bool tackled = ChaseDownTackle.Active > 0 && Time.time - SnapTime > 0.5f;
+        bool tackled = (ChaseDownTackle.Active > 0 || SackTackle.Active > 0) && Time.time - SnapTime > 0.5f;
         PlayOver = qb.interceptedBy != null || incomplete || tackled;
     }
 
