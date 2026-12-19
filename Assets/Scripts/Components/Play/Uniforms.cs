@@ -204,17 +204,17 @@ public static class Uniforms
             minY = Mathf.Min(minY, vy);
             maxY = Mathf.Max(maxY, vy);
         }
-        float k = maxY - minY > 1e-5f ? height / (maxY - minY) : 1f;
+        float scaleFix = maxY - minY > 1e-5f ? height / (maxY - minY) : 1f;
         var x = new float[count];
         var y = new float[count];
         var facing = new float[count];
         Vector3 center = root.position;
         for (int i = 0; i < count; i++)
         {
-            Vector3 world = t.position + t.rotation * (vertices[i] * k);
+            Vector3 world = t.position + t.rotation * (vertices[i] * scaleFix);
             Vector3 n = t.rotation * normals[i];
             x[i] = Vector3.Dot(world - center, right) / height;
-            y[i] = ((t.rotation * vertices[i]).y - minY) * k / height;
+            y[i] = ((t.rotation * vertices[i]).y - minY) * scaleFix / height;
             facing[i] = Vector3.Dot(n, forward);
         }
         // Chest centre line (the jersey may not be centred on his root exactly): middle of the torso vertices.
