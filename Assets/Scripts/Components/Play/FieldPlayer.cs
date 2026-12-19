@@ -371,6 +371,10 @@ public class FieldPlayer : MonoBehaviour
     [Tooltip("Pass rush: yards past the line of scrimmage (into the backfield) where an unblocked rusher stops his outside angle and bends at the QB.")]
     public float rushBendPastLineYards = 0.5f;
     bool rushPastLine;
+    [Tooltip("Pass rush: yards outside where he lines up that his rush lane runs (a blitzing backer's outside angle).")]
+    public float rushLaneOffsetYards = 0f;
+    bool rushLaneSet;
+    float rushLaneX;
 
     Vector3 PassRush(PlayController play, float sinceSnap)
     {
@@ -417,7 +421,21 @@ public class FieldPlayer : MonoBehaviour
         }
         if (!rushPastLine)
         {
-            return Pursue(qbT, play.QBVelocity, 0f, TopSpeed);
+            // Up his own rush lane (his gap, the edge for an end / outside backer) to the line, not across the
+            // line's face at the QB: an end takes on the tackle in front of him instead of slanting into the
+            // guard / nose's blocker. A blitzing backer's lane is set a little outside where he lines up, giving
+            // the outside angle (Sam Mike 1's Mike loops out through the B gap).
+            if (!rushLaneSet)
+            {
+                float startX = Vector3.Dot(startSpot - play.Los, play.Right) / Yard;
+                float side = Mathf.Abs(startX) > 0.3f ? Mathf.Sign(startX) : 0f;
+                rushLaneX = startX + side * rushLaneOffsetYards;
+                rushLaneSet = true;
+            }
+            float qbDepth = Vector3.Dot(qbT.position - play.Los, play.Downfield);
+            Vector3 lane = play.Los + play.Right * (rushLaneX * Yard) + play.Downfield * qbDepth;
+            Vector3 toLane = Flat(lane - transform.position);
+            return toLane.sqrMagnitude > 1e-4f ? toLane.normalized * TopSpeed : Vector3.zero;
         }
         // Straight at the QB, leading him only a little (a long lead sent him wide, running past the QB's drop).
         float lead = Mathf.Min(0.3f, toQb.magnitude / Mathf.Max(1e-3f, TopSpeed));

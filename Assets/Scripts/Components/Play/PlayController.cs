@@ -9,7 +9,7 @@ using UnityEngine;
 ///  1st A closes the play screen. Before the snap, D-pad left / right (or [ / ]) moves the Mike ID along the
 ///     defensive front (white ring); the protection counts from him.
 ///  2nd A: the snap. The ball is snapped back to the QB in the shotgun, the receivers run their routes, the line
-///     pass-protects against "Sam Mike 1" from Nickel 3-3 Odd (three down linemen, the ROLB and the RMLB rushing,
+///     pass-protects against "Sam Mike 1" from Nickel 3-3 Odd (three down linemen, the LOLB and the LMLB rushing,
 ///     Cover 1 man behind it); an unblocked rusher can sack the QB. The left stick runs the QB; X / B throw to WRX / WRB as before.
 ///
 /// The play (yards: x = right of the ball, z = downfield of the line of scrimmage):
@@ -181,8 +181,8 @@ public class PlayController : MonoBehaviour
     /// side) takes him; the linemen beside him take the next men of the front outward on each side, in order.
     /// Whoever's left over at the ends of the front is unblocked - if he rushes, he's free. A lineman whose man
     /// drops into coverage helps a teammate (he doesn't chase a free rusher wide of him).
-    /// With the RMLB ID'd (the default) the count runs out on the right before the ROLB, so the ROLB comes free;
-    /// ID the ROLB and the line slides right to pick him up, leaving the LE unblocked on the backside, and so on.
+    /// With the LMLB ID'd (the default) the count runs out on the right before the LOLB, so the LOLB comes free;
+    /// ID the LOLB and the line slides right to pick him up, leaving the RE unblocked on the backside, and so on.
     /// </summary>
     void AssignProtection()
     {
@@ -418,17 +418,17 @@ public class PlayController : MonoBehaviour
 
         // ---- Defense: Nickel 3-3 Odd, "Sam Mike 1" (Cover 1 man, five-man pressure) ----
         // Laid out as in the Madden reference, mirrored to our formation (their TE was on the left, ours is on the
-        // right): the ROLB walked up outside the TE as the edge rusher; three down linemen (RE over the RT, the nose
-        // over the center, LE inside the LT); the two inside linebackers at 4.5 yards. Rushers: the three linemen,
-        // the ROLB (Sam) and the RMLB (Mike). Man: CBs on X / Z, the nickel on the slot, the SS on the TE, the LMLB on
+        // right). Defensive names are from the defense's own point of view (their left = our right): the LOLB walked up outside the TE as the edge rusher; three down linemen (LE over the RT, the nose
+        // over the center, RE inside the LT); the two inside linebackers at 4.5 yards. Rushers: the three linemen,
+        // the LOLB (Sam) and the LMLB (Mike). Man: CBs on X / Z, the nickel on the slot, the SS on the TE, the RMLB on
         // the RB. Free safety deep middle.
-        FieldPlayer rolb = Spawn(template, "ROLB", false, 5.5f, 1.1f, back, 1.06f, 1.03f);
-        FieldPlayer re = Spawn(template, "RE", false, 2.9f, 0.9f, back, 1.12f, 1.05f);
+        FieldPlayer lolb = Spawn(template, "LOLB", false, 5.5f, 1.1f, back, 1.06f, 1.03f);
+        FieldPlayer le = Spawn(template, "LE", false, 2.9f, 0.9f, back, 1.12f, 1.05f);
         FieldPlayer dt = Spawn(template, "DT", false, 0f, 0.9f, back, 1.16f, 1.04f);
-        FieldPlayer le = Spawn(template, "LE", false, -2.4f, 0.9f, back, 1.12f, 1.05f);
-        FieldPlayer rmlb = Spawn(template, "RMLB", false, 1.6f, 4.5f, back, 1.04f, 1.02f);
-        FieldPlayer lmlb = Spawn(template, "LMLB", false, -1.6f, 4.5f, back, 1.04f, 1.02f);
-        foreach (FieldPlayer dl in new[] { re, dt, le })
+        FieldPlayer re = Spawn(template, "RE", false, -2.4f, 0.9f, back, 1.12f, 1.05f);
+        FieldPlayer lmlb = Spawn(template, "LMLB", false, 1.6f, 4.5f, back, 1.04f, 1.02f);
+        FieldPlayer rmlb = Spawn(template, "RMLB", false, -1.6f, 4.5f, back, 1.04f, 1.02f);
+        foreach (FieldPlayer dl in new[] { le, dt, re })
         {
             dl.job = FieldPlayer.Job.PassRush;
             dl.stanceHands = FieldPlayer.StanceHands.ThreePoint;
@@ -436,25 +436,28 @@ public class PlayController : MonoBehaviour
             dl.topSpeedMph = 14f;
         }
         // The Sam: an edge rusher's two-point stance, bent well over, hands ready.
-        rolb.job = FieldPlayer.Job.PassRush;
-        rolb.stanceHands = FieldPlayer.StanceHands.Ready;
-        SetStance(rolb, 0.17f, 42f, 30f);
-        rolb.topSpeedMph = 16.5f;
-        rolb.accelerationMphPerSecond = 9.5f;
+        lolb.job = FieldPlayer.Job.PassRush;
+        lolb.stanceHands = FieldPlayer.StanceHands.Ready;
+        SetStance(lolb, 0.17f, 42f, 30f);
+        lolb.topSpeedMph = 16.5f;
+        lolb.accelerationMphPerSecond = 9.5f;
         // The Mike: times his blitz through the A/B gap from depth.
-        rmlb.job = FieldPlayer.Job.PassRush;
-        rmlb.stanceHands = FieldPlayer.StanceHands.Ready;
-        SetStance(rmlb, 0.12f, 20f, 12f);
-        rmlb.topSpeedMph = 16.5f;
-        rmlb.rushDelay = 0.1f;
+        lmlb.job = FieldPlayer.Job.PassRush;
+        lmlb.stanceHands = FieldPlayer.StanceHands.Ready;
+        SetStance(lmlb, 0.12f, 20f, 12f);
+        lmlb.topSpeedMph = 16.5f;
+        lmlb.rushDelay = 0.1f;
+        // His blitz loops out through the B gap (between the RG and RT) - Sam Mike 1's curl - then, once he's
+        // into the backfield untouched, he breaks straight at the QB.
+        lmlb.rushLaneOffsetYards = 0.8f;
 
         FieldPlayer nickel = Spawn(template, "Nickel", false, 7.1f, 5f, back, 0.98f, 0.98f);
         FieldPlayer ss = Spawn(template, "SS", false, 5f, 6.5f, back, 1f, 1f);
         FieldPlayer fs = Spawn(template, "FS", false, 0f, 14f, back, 1f, 1f);
-        Cover(lmlb, rb, 17f);
+        Cover(rmlb, rb, 17f);
         Cover(nickel, slot, 18.5f);
         Cover(ss, te, 18f);
-        foreach (FieldPlayer cover in new[] { lmlb, nickel, ss })
+        foreach (FieldPlayer cover in new[] { rmlb, nickel, ss })
         {
             cover.stanceHands = FieldPlayer.StanceHands.Ready;
             SetStance(cover, 0.12f, 20f, 12f);
@@ -468,8 +471,8 @@ public class PlayController : MonoBehaviour
         Linemen.Clear();
         Linemen.AddRange(new[] { lt, lg, center, rg, rt });
         Front.Clear();
-        Front.AddRange(new[] { le, lmlb, dt, rmlb, re, rolb });
-        IdMike = Mathf.Clamp(Front.IndexOf(rmlb), 0, Front.Count - 1);
+        Front.AddRange(new[] { re, rmlb, dt, lmlb, le, lolb });
+        IdMike = Mathf.Clamp(Front.IndexOf(lmlb), 0, Front.Count - 1);
         AssignProtection();
 
         // CBs on the outside receivers (ManCoverageCB: they play the ball and make the tackle).
@@ -593,7 +596,7 @@ public class PlayController : MonoBehaviour
     {
         { "QB", 7 }, { "RB", 24 }, { "WRX", 1 }, { "WRB", 11 }, { "Slot WR", 13 }, { "TE", 87 },
         { "LT", 71 }, { "LG", 65 }, { "C", 52 }, { "RG", 66 }, { "RT", 77 },
-        { "LE", 91 }, { "DT", 99 }, { "RE", 94 }, { "ROLB", 55 }, { "RMLB", 54 }, { "LMLB", 45 },
+        { "RE", 91 }, { "DT", 99 }, { "LE", 94 }, { "LOLB", 55 }, { "LMLB", 54 }, { "RMLB", 45 },
         { "Nickel", 23 }, { "SS", 31 }, { "FS", 21 }, { "CB (on X)", 2 }, { "CB (on Z)", 24 },
     };
 
