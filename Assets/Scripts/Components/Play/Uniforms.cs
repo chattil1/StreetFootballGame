@@ -208,59 +208,13 @@ public static class Uniforms
         float height = global::QB.MeasurePlayerHeight(root.gameObject);
         Animator animator = root.GetComponent<Animator>();
         if (animator == null) animator = root.GetComponentInChildren<Animator>();
-
-        // His torso frame: across (his right), up (hips -> shoulders) and out of his chest, centred between his
-        // shoulders. (UMA's "Left" / "Right" bones can be on the other side, so the side comes from his toes.)
-        Vector3 toes = Vector3.ProjectOnPlane(TackledPose.ToesForward(animator, root), Vector3.up).normalized;
-        if (toes.sqrMagnitude < 1e-4f) toes = Vector3.ProjectOnPlane(root.forward, Vector3.up).normalized;
-        Vector3 right = Vector3.Cross(Vector3.up, toes);
-        Vector3 up = Vector3.up;
-        Vector3 center = root.position + Vector3.up * 0.81f * height;
-        Transform armA = animator != null && animator.isHuman ? animator.GetBoneTransform(HumanBodyBones.LeftUpperArm) : null;
-        Transform armB = animator != null && animator.isHuman ? animator.GetBoneTransform(HumanBodyBones.RightUpperArm) : null;
-        Transform hips = animator != null && animator.isHuman ? animator.GetBoneTransform(HumanBodyBones.Hips) : null;
-        if (armA != null && armB != null)
-        {
-            center = 0.5f * (armA.position + armB.position);
-            Vector3 across = armB.position - armA.position;
-            if (Vector3.Dot(across, right) < 0f) across = -across;
-            if (hips != null && (center - hips.position).sqrMagnitude > 1e-6f)
-            {
-                up = (center - hips.position).normalized;
-            }
-            across = Vector3.ProjectOnPlane(across, up);
-            if (across.sqrMagnitude > 1e-6f) right = across.normalized;
-        }
-        Vector3 outward = Vector3.Cross(right, up).normalized;   // out of his chest
-        right = Vector3.Cross(up, outward).normalized;
-
-        // Baked vertices to world (the bake may or may not include the transform's scale: fit them to his height).
-        Transform t = body.transform;
-        float minY = float.MaxValue, maxY = float.MinValue;
-        for (int i = 0; i < count; i++)
-        {
-            float vy = (t.rotation * vertices[i]).y;
-            minY = Mathf.Min(minY, vy);
-            maxY = Mathf.Max(maxY, vy);
-        }
-        float bakedHeight = maxY - minY;
-        // (BakeMesh may leave out the transform's scale: then scale by it - whichever is nearer his height.)
-        float scaleFix = 1f;
-        float lossy = Mathf.Abs(t.lossyScale.y);
-        if (bakedHeight > 1e-5f && lossy > 1e-5f
-            && Mathf.Abs(Mathf.Log(bakedHeight * lossy / height)) < Mathf.Abs(Mathf.Log(bakedHeight / height)))
-        {
-            scaleFix = lossy;
-        }
         var x = new float[count];
         var along = new float[count];
         var facing = new float[count];
-        for (int i = 0; i < count; i++)
+        if (!BindPoseFrame(root, body, animator, meshVertices, meshNormals, x, along, facing))
         {
-            Vector3 d = t.position + t.rotation * (vertices[i] * scaleFix) - center;
-            x[i] = Vector3.Dot(d, right) / height;
-            along[i] = Vector3.Dot(d, up) / height;
-            facing[i] = Vector3.Dot(t.rotation * normals[i], outward);
+            Debug.LogWarning($"Uniforms: couldn't find {root.name}'s bind pose; placing his numbers from his current pose.");
+            PoseFrame(root, body, animator, height, vertices, normals, x, along, facing);
         }
 
         // The number texture (both sides use it, sized differently).
@@ -331,6 +285,132 @@ public static class Uniforms
         renderer.updateWhenOffscreen = true;
         renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         renderer.sharedMaterial = NumberMaterial(texture, body.sharedMaterial);
+    }
+
+    /// <summary>Fallback: the number frame from his current pose (only used if his bones can't be found in the
+    /// mesh's bind pose).</summary>
+    static void PoseFrame(Transform root, SkinnedMeshRenderer body, Animator animator, float height, Vector3[] vertices, Vector3[] normals,
+        float[] x, float[] along, float[] facing)
+    {
+        int count = vertices.Length;
+
+        // His torso frame: across (his right), up (hips -> shoulders) and out of his chest, centred between his
+        // shoulders. (UMA's "Left" / "Right" bones can be on the other side, so the side comes from his toes.)
+        Vector3 toes = Vector3.ProjectOnPlane(TackledPose.ToesForward(animator, root), Vector3.up).normalized;
+        if (toes.sqrMagnitude < 1e-4f) toes = Vector3.ProjectOnPlane(root.forward, Vector3.up).normalized;
+        Vector3 right = Vector3.Cross(Vector3.up, toes);
+        Vector3 up = Vector3.up;
+        Vector3 center = root.position + Vector3.up * 0.81f * height;
+        Transform armA = animator != null && animator.isHuman ? animator.GetBoneTransform(HumanBodyBones.LeftUpperArm) : null;
+        Transform armB = animator != null && animator.isHuman ? animator.GetBoneTransform(HumanBodyBones.RightUpperArm) : null;
+        Transform hips = animator != null && animator.isHuman ? animator.GetBoneTransform(HumanBodyBones.Hips) : null;
+        if (armA != null && armB != null)
+        {
+            center = 0.5f * (armA.position + armB.position);
+            Vector3 across = armB.position - armA.position;
+            if (Vector3.Dot(across, right) < 0f) across = -across;
+            if (hips != null && (center - hips.position).sqrMagnitude > 1e-6f)
+            {
+                up = (center - hips.position).normalized;
+            }
+            across = Vector3.ProjectOnPlane(across, up);
+            if (across.sqrMagnitude > 1e-6f) right = across.normalized;
+        }
+        Vector3 outward = Vector3.Cross(right, up).normalized;   // out of his chest
+        right = Vector3.Cross(up, outward).normalized;
+
+        // Baked vertices to world (the bake may or may not include the transform's scale: fit them to his height).
+        Transform t = body.transform;
+        float minY = float.MaxValue, maxY = float.MinValue;
+        for (int i = 0; i < count; i++)
+        {
+            float vy = (t.rotation * vertices[i]).y;
+            minY = Mathf.Min(minY, vy);
+            maxY = Mathf.Max(maxY, vy);
+        }
+        float bakedHeight = maxY - minY;
+        // (BakeMesh may leave out the transform's scale: then scale by it - whichever is nearer his height.)
+        float scaleFix = 1f;
+        float lossy = Mathf.Abs(t.lossyScale.y);
+        if (bakedHeight > 1e-5f && lossy > 1e-5f
+            && Mathf.Abs(Mathf.Log(bakedHeight * lossy / height)) < Mathf.Abs(Mathf.Log(bakedHeight / height)))
+        {
+            scaleFix = lossy;
+        }
+        for (int i = 0; i < count; i++)
+        {
+            Vector3 d = t.position + t.rotation * (vertices[i] * scaleFix) - center;
+            x[i] = Vector3.Dot(d, right) / height;
+            along[i] = Vector3.Dot(d, up) / height;
+            facing[i] = Vector3.Dot(t.rotation * normals[i], outward);
+        }
+
+    }
+
+    /// <summary>
+    /// The number frame in the body mesh's own bind pose (the standing T-pose it was built in), so the numbers land
+    /// in the same place on every body however he's standing - crouched, bent over or upright. Across = his right,
+    /// along = up his torso from between his shoulders, both as fractions of his standing height; facing = how
+    /// much each vertex faces out of his chest.
+    /// </summary>
+    static int BoneIndex(Transform[] bones, Transform bone)
+    {
+        int index = System.Array.IndexOf(bones, bone);
+        if (index >= 0) return index;
+        for (int i = 0; i < bones.Length; i++)
+        {
+            if (bones[i] != null && bones[i].name == bone.name) return i;
+        }
+        return -1;
+    }
+
+    static bool BindPoseFrame(Transform root, SkinnedMeshRenderer body, Animator animator, Vector3[] vertices, Vector3[] normals,
+        float[] x, float[] along, float[] facing)
+    {
+        if (animator == null || !animator.isHuman) return false;
+        Transform armA = animator.GetBoneTransform(HumanBodyBones.LeftUpperArm);
+        Transform armB = animator.GetBoneTransform(HumanBodyBones.RightUpperArm);
+        Transform hips = animator.GetBoneTransform(HumanBodyBones.Hips);
+        if (armA == null || armB == null || hips == null) return false;
+        Transform[] bones = body.bones;
+        Matrix4x4[] bindposes = body.sharedMesh.bindposes;
+        int ia = BoneIndex(bones, armA), ib = BoneIndex(bones, armB), ih = BoneIndex(bones, hips);
+        if (ia < 0 || ib < 0 || ih < 0 || ia >= bindposes.Length || ib >= bindposes.Length || ih >= bindposes.Length) return false;
+
+        // Which arm is his right: from where they are now against his toes (UMA's names can be swapped).
+        Vector3 toes = Vector3.ProjectOnPlane(TackledPose.ToesForward(animator, root), Vector3.up).normalized;
+        if (toes.sqrMagnitude < 1e-4f) toes = Vector3.ProjectOnPlane(root.forward, Vector3.up).normalized;
+        bool bIsRight = Vector3.Dot(armB.position - armA.position, Vector3.Cross(Vector3.up, toes)) > 0f;
+
+        Vector3 a = bindposes[ia].inverse.MultiplyPoint3x4(Vector3.zero);
+        Vector3 b = bindposes[ib].inverse.MultiplyPoint3x4(Vector3.zero);
+        Vector3 h = bindposes[ih].inverse.MultiplyPoint3x4(Vector3.zero);
+        Vector3 center = 0.5f * (a + b);
+        Vector3 up = center - h;
+        Vector3 right = bIsRight ? b - a : a - b;
+        if (up.sqrMagnitude < 1e-10f || right.sqrMagnitude < 1e-10f) return false;
+        up.Normalize();
+        right = Vector3.ProjectOnPlane(right, up).normalized;
+        Vector3 outward = Vector3.Cross(right, up).normalized;
+
+        // His standing height in mesh units: the mesh's extent along his torso's up.
+        float lo = float.MaxValue, hi = float.MinValue;
+        for (int i = 0; i < vertices.Length; i++)
+        {
+            float u = Vector3.Dot(vertices[i], up);
+            lo = Mathf.Min(lo, u);
+            hi = Mathf.Max(hi, u);
+        }
+        float height = hi - lo;
+        if (height < 1e-6f) return false;
+        for (int i = 0; i < vertices.Length; i++)
+        {
+            Vector3 d = vertices[i] - center;
+            x[i] = Vector3.Dot(d, right) / height;
+            along[i] = Vector3.Dot(d, up) / height;
+            facing[i] = Vector3.Dot(normals[i], outward);
+        }
+        return true;
     }
 
     /// <summary>The number's digits (with their trim) on a transparent background. Box is boxW x boxH number
