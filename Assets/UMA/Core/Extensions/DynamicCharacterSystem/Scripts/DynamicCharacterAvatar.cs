@@ -445,7 +445,14 @@ namespace UMA.CharacterSystem
                 {
                     if (dca.editorTimeGeneration)
                     {
-                        dca.GenerateSingleUMA();
+                        try
+                        {
+                            dca.GenerateSingleUMA();
+                        }
+                        catch (System.Exception e)
+                        {
+                            Debug.LogWarning("Skipped the editor-time preview of " + dca.name + " after a script reload: " + e.Message);
+                        }
                     }
                 }
             }
@@ -555,6 +562,13 @@ namespace UMA.CharacterSystem
                 if (UMAContext.Instance == null)
                     return;
                ugb = UMAContext.Instance.gameObject.GetComponentInChildren<UMAGenerator>();
+            }
+            if (ugb != null && (ugb.meshCombiner == null || ugb.textureMerge == null))
+            {
+                // The editor context's generator is missing its MeshCombiner/TextureMerge, so an editor-time preview
+                // can't be built (it threw NullReferenceExceptions after every script reload). Skip it; play mode
+                // builds the characters normally.
+                return;
             }
             if (ugb != null)
             {
