@@ -167,7 +167,7 @@ public class FieldPlayer : MonoBehaviour
         {
             accel *= 2.5f;
         }
-        if (job == Job.PassRush && !lockedUp && turn > 15f)
+        if (job == Job.PassRush && !lockedUp && rushPastLine && turn > 15f)
         {
             // A rusher bends his path hard at the QB (no wide loop).
             accel = Acceleration * 5f;
@@ -368,6 +368,10 @@ public class FieldPlayer : MonoBehaviour
     /// lock up - he keeps driving him back towards the QB (a collapsing pocket). A free rusher goes all the way and,
     /// within Dive Range of the QB while the QB still has the ball, takes him down (a sack, SackTackle).
     /// </summary>
+    [Tooltip("Pass rush: yards past the line of scrimmage (into the backfield) where an unblocked rusher stops his outside angle and bends at the QB.")]
+    public float rushBendPastLineYards = 0.5f;
+    bool rushPastLine;
+
     Vector3 PassRush(PlayController play, float sinceSnap)
     {
         if (sinceSnap < rushDelay)
@@ -404,6 +408,16 @@ public class FieldPlayer : MonoBehaviour
                 Vector3 want = Flat(hold - transform.position) * 4f + (toQb.sqrMagnitude > 1e-4f ? toQb.normalized : Vector3.zero) * push;
                 return Vector3.ClampMagnitude(want, TopSpeed * 0.6f);
             }
+        }
+        // Off the snap: his outside rush angle (pursuing where the QB is headed, turning at his normal rate).
+        // Once he's through the line of scrimmage with nobody on him, he bends straight at the QB.
+        if (!rushPastLine && Vector3.Dot(transform.position - play.Los, play.Downfield) < -rushBendPastLineYards * Yard)
+        {
+            rushPastLine = true;
+        }
+        if (!rushPastLine)
+        {
+            return Pursue(qbT, play.QBVelocity, 0f, TopSpeed);
         }
         // Straight at the QB, leading him only a little (a long lead sent him wide, running past the QB's drop).
         float lead = Mathf.Min(0.3f, toQb.magnitude / Mathf.Max(1e-3f, TopSpeed));
