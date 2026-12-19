@@ -53,8 +53,8 @@ public static class Uniforms
 
     // Number sizes and where they sit, as fractions of his height; "below" is how far the number's centre is below
     // his shoulders, measured down his torso (so it stays on the chest when he crouches or leans).
-    const float FrontNumberHeight = 0.085f, FrontNumberBelow = 0.17f;
-    const float BackNumberHeight = 0.11f, BackNumberBelow = 0.15f;
+    const float FrontNumberHeight = 0.095f, FrontNumberBelow = 0.105f;
+    const float BackNumberHeight = 0.125f, BackNumberBelow = 0.095f;
     const float DigitWidth = 0.5f, DigitGap = 0.06f, NumberTrim = 0.05f;   // fractions of the number's height
 
     /// <summary>Dress a player: team colors, his number, skin tone (0 = darkest .. 1 = lightest).</summary>
