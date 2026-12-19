@@ -249,12 +249,12 @@ public class SackTackle : MonoBehaviour
             {
                 // Legs trail behind him on the turf, knees down.
                 float trail = Ease((Time.time - contactTime) / (driveSeconds + 0.5f * fallSeconds));
-                Vector3 hipsGround = new Vector3(myPose.hips.position.x, myGround + 0.04f * height, myPose.hips.position.z);
+                Vector3 myHipsGround = new Vector3(myPose.hips.position.x, myGround + 0.04f * height, myPose.hips.position.z);
                 for (int i = 0; i < 2; i++)
                 {
                     float side = ProceduralBody.Side(i);
-                    Vector3 foot = hipsGround - drive * ((i == 0 ? 0.42f : 0.36f) * height) + myRight * (side * 0.1f * height);
-                    myPose.PlaceFoot(i, foot, -up + drive * 0.3f, trail);
+                    Vector3 myFoot = myHipsGround - drive * ((i == 0 ? 0.42f : 0.36f) * height) + myRight * (side * 0.1f * height);
+                    myPose.PlaceFoot(i, myFoot, -up + drive * 0.3f, trail);
                 }
             }
         }
