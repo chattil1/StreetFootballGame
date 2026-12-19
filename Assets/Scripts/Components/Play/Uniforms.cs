@@ -8,8 +8,9 @@ using UnityEngine;
 /// atlas and makes each player his own copy of it:
 ///  - team colors: the uniform's navy (jersey, helmet, socks, belt) is repainted in the team color, keeping its
 ///    shading (Blue: navy with white numbers trimmed in gold; Red: a Texas crimson with white numbers);
-///  - his number, front and back, painted onto the jersey (block digits, found on the jersey from the body's own
-///    mesh - which texels are on the front / back of the chest - so they sit right and aren't mirrored);
+///  - his number, front and back: a thin skinned decal mesh made from the jersey's own chest / back triangles and
+///    following the same bones, carrying a texture of his number. (Painting the number into the atlas can't work:
+///    the jersey's left and right halves share mirrored UVs, so the second digit came out reversed.)
 ///  - his skin tone (from a range, so the players don't all look alike).
 /// Each player then gets his own material with that texture. (The UMA recipes are left alone.)
 /// </summary>
@@ -44,22 +45,17 @@ public static class Uniforms
         public Color32[] pixels;
         public int[] navy;
         public int[] skin;
-        public readonly List<NumberTexel> front = new List<NumberTexel>();
-        public readonly List<NumberTexel> back = new List<NumberTexel>();
         public readonly Dictionary<int, Color32[]> teamBase = new Dictionary<int, Color32[]>();
-    }
-
-    struct NumberTexel
-    {
-        public int index;
-        public float x, y;   // across the chest (his right = +) and height, fractions of his height
     }
 
     static readonly Dictionary<(Texture, Mesh), Source> sources = new Dictionary<(Texture, Mesh), Source>();
     static Texture2D digits;
 
-    const float FrontNumberHeight = 0.115f, FrontNumberCenter = 0.635f;
-    const float BackNumberHeight = 0.15f, BackNumberCenter = 0.655f;
+    // Number sizes and where they sit, as fractions of his height; "below" is how far the number's centre is below
+    // his shoulders, measured down his torso (so it stays on the chest when he crouches or leans).
+    const float FrontNumberHeight = 0.085f, FrontNumberBelow = 0.17f;
+    const float BackNumberHeight = 0.11f, BackNumberBelow = 0.15f;
+    const float DigitWidth = 0.5f, DigitGap = 0.06f, NumberTrim = 0.05f;   // fractions of the number's height
 
     /// <summary>Dress a player: team colors, his number, skin tone (0 = darkest .. 1 = lightest).</summary>
     public static void Dress(GameObject player, Team team, int number, float skinTone)
@@ -113,8 +109,6 @@ public static class Uniforms
                 (byte)Mathf.Clamp(c.b * tone * Mathf.Lerp(0.85f, 1f, skinTone), 0, 255), c.a);
         }
 
-        PaintNumber(colors, source.front, number, FrontNumberHeight, FrontNumberCenter, true, team);
-        PaintNumber(colors, source.back, number, BackNumberHeight, BackNumberCenter, false, team);
 
         Texture2D texture = new Texture2D(source.width, source.height, TextureFormat.RGBA32, true);
         texture.name = $"{player.name} #{number}";
@@ -125,6 +119,8 @@ public static class Uniforms
         Material[] materials = body.sharedMaterials;
         materials[0] = material;
         body.sharedMaterials = materials;
+
+        AddNumbers(player.transform, body, number, team);
     }
 
     /// <summary>Navy -> team color, keeping the shading (and the fabric detail).</summary>
@@ -176,27 +172,70 @@ public static class Uniforms
         source.navy = navy.ToArray();
         source.skin = skin.ToArray();
 
-        // The jersey number areas, from the body's mesh in its current pose.
+        Debug.Log($"Uniforms: atlas {atlas.width}x{atlas.height} for {root.name}: {source.navy.Length} navy, {source.skin.Length} skin texels.");
+        return source;
+    }
+
+    /// <summary>
+    /// His number on the front and back of the jersey: the jersey triangles under each number, copied into a
+    /// skinned mesh that follows his bones, pushed out a hair along their normals, with UVs laid out over the
+    /// number (centred between his shoulders, read the right way round from in front / behind).
+    /// </summary>
+    static void AddNumbers(Transform root, SkinnedMeshRenderer body, int number, Team team)
+    {
+        Transform old = body.transform.Find("Jersey Numbers");
+        if (old != null)
+        {
+            Object.Destroy(old.gameObject);
+        }
+        Mesh shared = body.sharedMesh;
+        Vector3[] meshVertices = shared.vertices;
+        Vector3[] meshNormals = shared.normals;
+        BoneWeight[] weights = shared.boneWeights;
+        int[] triangles = shared.GetTriangles(0);
         Mesh baked = new Mesh();
         body.BakeMesh(baked);
         Vector3[] vertices = baked.vertices;
         Vector3[] normals = baked.normals;
-        Vector2[] uvs = body.sharedMesh.uv;
-        int[] triangles = body.sharedMesh.GetTriangles(0);
         Object.Destroy(baked);
-        if (uvs == null || uvs.Length != vertices.Length)
+        int count = meshVertices.Length;
+        if (vertices.Length != count || normals.Length != count || meshNormals.Length != count || weights.Length != count)
         {
-            Debug.LogWarning("Uniforms: body mesh has no matching UVs; no numbers.");
-            return source;
+            Debug.LogWarning($"Uniforms: {root.name}'s body mesh doesn't match its baked pose; no numbers.");
+            return;
         }
-        Animator animator = root.GetComponent<Animator>();
-        Vector3 forward = Vector3.ProjectOnPlane(TackledPose.ToesForward(animator, root), Vector3.up).normalized;
-        if (forward.sqrMagnitude < 1e-4f) forward = Vector3.ProjectOnPlane(root.forward, Vector3.up).normalized;
-        Vector3 right = Vector3.Cross(Vector3.up, forward);
+
         float height = global::QB.MeasurePlayerHeight(root.gameObject);
+        Animator animator = root.GetComponent<Animator>();
+        if (animator == null) animator = root.GetComponentInChildren<Animator>();
+
+        // His torso frame: across (his right), up (hips -> shoulders) and out of his chest, centred between his
+        // shoulders. (UMA's "Left" / "Right" bones can be on the other side, so the side comes from his toes.)
+        Vector3 toes = Vector3.ProjectOnPlane(TackledPose.ToesForward(animator, root), Vector3.up).normalized;
+        if (toes.sqrMagnitude < 1e-4f) toes = Vector3.ProjectOnPlane(root.forward, Vector3.up).normalized;
+        Vector3 right = Vector3.Cross(Vector3.up, toes);
+        Vector3 up = Vector3.up;
+        Vector3 center = root.position + Vector3.up * 0.81f * height;
+        Transform armA = animator != null && animator.isHuman ? animator.GetBoneTransform(HumanBodyBones.LeftUpperArm) : null;
+        Transform armB = animator != null && animator.isHuman ? animator.GetBoneTransform(HumanBodyBones.RightUpperArm) : null;
+        Transform hips = animator != null && animator.isHuman ? animator.GetBoneTransform(HumanBodyBones.Hips) : null;
+        if (armA != null && armB != null)
+        {
+            center = 0.5f * (armA.position + armB.position);
+            Vector3 across = armB.position - armA.position;
+            if (Vector3.Dot(across, right) < 0f) across = -across;
+            if (hips != null && (center - hips.position).sqrMagnitude > 1e-6f)
+            {
+                up = (center - hips.position).normalized;
+            }
+            across = Vector3.ProjectOnPlane(across, up);
+            if (across.sqrMagnitude > 1e-6f) right = across.normalized;
+        }
+        Vector3 outward = Vector3.Cross(right, up).normalized;   // out of his chest
+        right = Vector3.Cross(up, outward).normalized;
+
+        // Baked vertices to world (the bake may or may not include the transform's scale: fit them to his height).
         Transform t = body.transform;
-        int count = vertices.Length;
-        // The baked vertices may or may not include the transform's scale: scale them to his measured height.
         float minY = float.MaxValue, maxY = float.MinValue;
         for (int i = 0; i < count; i++)
         {
@@ -204,77 +243,175 @@ public static class Uniforms
             minY = Mathf.Min(minY, vy);
             maxY = Mathf.Max(maxY, vy);
         }
-        float scaleFix = maxY - minY > 1e-5f ? height / (maxY - minY) : 1f;
+        float bakedHeight = maxY - minY;
+        // (BakeMesh may leave out the transform's scale: then scale by it - whichever is nearer his height.)
+        float scaleFix = 1f;
+        float lossy = Mathf.Abs(t.lossyScale.y);
+        if (bakedHeight > 1e-5f && lossy > 1e-5f
+            && Mathf.Abs(Mathf.Log(bakedHeight * lossy / height)) < Mathf.Abs(Mathf.Log(bakedHeight / height)))
+        {
+            scaleFix = lossy;
+        }
         var x = new float[count];
-        var y = new float[count];
+        var along = new float[count];
         var facing = new float[count];
-        Vector3 center = root.position;
         for (int i = 0; i < count; i++)
         {
-            Vector3 world = t.position + t.rotation * (vertices[i] * scaleFix);
-            Vector3 n = t.rotation * normals[i];
-            x[i] = Vector3.Dot(world - center, right) / height;
-            y[i] = ((t.rotation * vertices[i]).y - minY) * scaleFix / height;
-            facing[i] = Vector3.Dot(n, forward);
+            Vector3 d = t.position + t.rotation * (vertices[i] * scaleFix) - center;
+            x[i] = Vector3.Dot(d, right) / height;
+            along[i] = Vector3.Dot(d, up) / height;
+            facing[i] = Vector3.Dot(t.rotation * normals[i], outward);
         }
-        // Chest centre line (the jersey may not be centred on his root exactly): middle of the torso vertices.
-        float sumX = 0f;
-        int torso = 0;
-        for (int i = 0; i < count; i++)
+
+        // The number texture (both sides use it, sized differently).
+        string text = Mathf.Clamp(number, 0, 99).ToString();
+        float numberWidth = text.Length * DigitWidth + (text.Length - 1) * DigitGap;   // in number heights
+        float pad = NumberTrim + 0.04f;
+        float boxW = numberWidth + 2f * pad, boxH = 1f + 2f * pad;
+        Texture2D texture = NumberTexture(text, numberWidth, pad, boxW, boxH, team);
+        if (texture == null)
         {
-            if (y[i] > 0.55f && y[i] < 0.75f && Mathf.Abs(x[i]) < 0.2f)
+            return;
+        }
+
+        var newVertices = new List<Vector3>();
+        var newNormals = new List<Vector3>();
+        var newWeights = new List<BoneWeight>();
+        var newUVs = new List<Vector2>();
+        var newTriangles = new List<int>();
+        float push = 0.004f * shared.bounds.size.magnitude;
+        for (int side = 0; side < 2; side++)
+        {
+            bool front = side == 0;
+            float h = front ? FrontNumberHeight : BackNumberHeight;
+            float centreAlong = -(front ? FrontNumberBelow : BackNumberBelow);
+            float halfW = 0.5f * boxW * h, halfH = 0.5f * boxH * h;
+            for (int k = 0; k + 2 < triangles.Length; k += 3)
             {
-                sumX += x[i];
-                torso++;
+                int a = triangles[k], b = triangles[k + 1], c = triangles[k + 2];
+                float f = (facing[a] + facing[b] + facing[c]) / 3f;
+                if (front ? f < 0.3f : f > -0.3f) continue;
+                float cx = (x[a] + x[b] + x[c]) / 3f, ca = (along[a] + along[b] + along[c]) / 3f - centreAlong;
+                if (Mathf.Abs(cx) > halfW + 0.015f || Mathf.Abs(ca) > halfH + 0.015f) continue;
+                foreach (int v in new[] { a, b, c })
+                {
+                    // Seen from in front his right is on the viewer's left; from behind his right is on their right.
+                    float acrossView = front ? -x[v] : x[v];
+                    newTriangles.Add(newVertices.Count);
+                    newVertices.Add(meshVertices[v] + meshNormals[v] * push);
+                    newNormals.Add(meshNormals[v]);
+                    newWeights.Add(weights[v]);
+                    newUVs.Add(new Vector2(acrossView / (boxW * h) + 0.5f, (along[v] - centreAlong) / (boxH * h) + 0.5f));
+                }
             }
         }
-        float midX = torso > 0 ? sumX / torso : 0f;
-        var seen = new HashSet<int>();
-        for (int k = 0; k + 2 < triangles.Length; k += 3)
+        if (newTriangles.Count == 0)
         {
-            int a = triangles[k], b = triangles[k + 1], c = triangles[k + 2];
-            float f = (facing[a] + facing[b] + facing[c]) / 3f;
-            bool front = f > 0.35f, back = f < -0.35f;
-            if (!front && !back) continue;
-            float numberCenter = front ? FrontNumberCenter : BackNumberCenter;
-            float numberHeight = front ? FrontNumberHeight : BackNumberHeight;
-            float maxX = 0.6f * numberHeight * 1.3f + 0.02f;
-            bool near = true;
-            foreach (int v in new[] { a, b, c })
-            {
-                if (Mathf.Abs(x[v] - midX) > maxX + 0.03f || Mathf.Abs(y[v] - numberCenter) > 0.5f * numberHeight + 0.03f) near = false;
-            }
-            if (!near) continue;
-            Rasterize(source, uvs[a], uvs[b], uvs[c], x[a] - midX, x[b] - midX, x[c] - midX, y[a], y[b], y[c], front ? source.front : source.back, seen);
+            Debug.LogWarning($"Uniforms: found no jersey under {root.name}'s numbers.");
+            return;
         }
-        Debug.Log($"Uniforms: atlas {atlas.width}x{atlas.height} for {root.name}: {source.navy.Length} navy, {source.skin.Length} skin texels; number area {source.front.Count} front / {source.back.Count} back texels.");
-        return source;
+
+        Mesh mesh = new Mesh { name = $"{root.name} #{number} numbers" };
+        if (newVertices.Count > 65000) mesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
+        mesh.SetVertices(newVertices);
+        mesh.SetNormals(newNormals);
+        mesh.SetUVs(0, newUVs);
+        mesh.boneWeights = newWeights.ToArray();
+        mesh.bindposes = shared.bindposes;
+        mesh.SetTriangles(newTriangles, 0);
+        mesh.RecalculateBounds();
+
+        GameObject decal = new GameObject("Jersey Numbers");
+        decal.layer = body.gameObject.layer;
+        decal.transform.SetParent(body.transform, false);
+        SkinnedMeshRenderer renderer = decal.AddComponent<SkinnedMeshRenderer>();
+        renderer.bones = body.bones;
+        renderer.rootBone = body.rootBone;
+        renderer.sharedMesh = mesh;
+        renderer.updateWhenOffscreen = true;
+        renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        renderer.sharedMaterial = NumberMaterial(texture, body.sharedMaterial);
     }
 
-    static void Rasterize(Source s, Vector2 ua, Vector2 ub, Vector2 uc, float xa, float xb, float xc, float ya, float yb, float yc, List<NumberTexel> into, HashSet<int> seen)
+    /// <summary>The number's digits (with their trim) on a transparent background. Box is boxW x boxH number
+    /// heights; the digits start pad in from the left and bottom.</summary>
+    static Texture2D NumberTexture(string text, float numberWidth, float pad, float boxW, float boxH, Team team)
     {
-        Vector2 pa = new Vector2(ua.x * s.width - 0.5f, ua.y * s.height - 0.5f);
-        Vector2 pb = new Vector2(ub.x * s.width - 0.5f, ub.y * s.height - 0.5f);
-        Vector2 pc = new Vector2(uc.x * s.width - 0.5f, uc.y * s.height - 0.5f);
-        int minX = Mathf.Max(0, Mathf.FloorToInt(Mathf.Min(pa.x, Mathf.Min(pb.x, pc.x))));
-        int maxX = Mathf.Min(s.width - 1, Mathf.CeilToInt(Mathf.Max(pa.x, Mathf.Max(pb.x, pc.x))));
-        int minY = Mathf.Max(0, Mathf.FloorToInt(Mathf.Min(pa.y, Mathf.Min(pb.y, pc.y))));
-        int maxY = Mathf.Min(s.height - 1, Mathf.CeilToInt(Mathf.Max(pa.y, Mathf.Max(pb.y, pc.y))));
-        float area = (pb.x - pa.x) * (pc.y - pa.y) - (pc.x - pa.x) * (pb.y - pa.y);
-        if (Mathf.Abs(area) < 1e-6f || (maxX - minX) * (maxY - minY) > 200000) return;
-        for (int py = minY; py <= maxY; py++)
+        Texture2D font = Digits();
+        if (font == null)
         {
-            for (int px = minX; px <= maxX; px++)
+            Debug.LogWarning("Uniforms: Resources/JerseyDigits is missing; no numbers.");
+            return null;
+        }
+        int texH = 160;
+        int texW = Mathf.Max(8, Mathf.RoundToInt(texH * boxW / boxH));
+        int cellW = font.width / 10, cellH = font.height;
+        var pixels = new Color32[texW * texH];
+        Color32 clear = new Color32(team.numberTrim.r, team.numberTrim.g, team.numberTrim.b, 0);
+        for (int py = 0; py < texH; py++)
+        {
+            for (int px = 0; px < texW; px++)
             {
-                float w0 = ((pb.x - px) * (pc.y - py) - (pc.x - px) * (pb.y - py)) / area;
-                float w1 = ((pc.x - px) * (pa.y - py) - (pa.x - px) * (pc.y - py)) / area;
-                float w2 = 1f - w0 - w1;
-                if (w0 < -0.01f || w1 < -0.01f || w2 < -0.01f) continue;
-                int index = py * s.width + px;
-                if (!seen.Add(index)) continue;
-                into.Add(new NumberTexel { index = index, x = w0 * xa + w1 * xb + w2 * xc, y = w0 * ya + w1 * yb + w2 * yc });
+                float a = (px + 0.5f) / texW * boxW - pad;   // across the number, in number heights
+                float b = (py + 0.5f) / texH * boxH - pad;   // up the number
+                float best = 0f, bestTrim = 0f;
+                for (int d = 0; d < text.Length; d++)
+                {
+                    float left = d * (DigitWidth + DigitGap);
+                    int digit = text[d] - '0';
+                    best = Mathf.Max(best, Sample(font, digit, cellW, cellH, (a - left) / DigitWidth, b));
+                    for (int k = 0; k < 12 && bestTrim < 0.99f; k++)
+                    {
+                        float ang = k * Mathf.PI / 6f;
+                        bestTrim = Mathf.Max(bestTrim, Sample(font, digit, cellW, cellH,
+                            (a + Mathf.Cos(ang) * NumberTrim - left) / DigitWidth, b + Mathf.Sin(ang) * NumberTrim));
+                    }
+                }
+                float alpha = Mathf.Max(best, bestTrim);
+                if (alpha <= 0.01f)
+                {
+                    pixels[py * texW + px] = clear;
+                    continue;
+                }
+                Color32 c = Color32.Lerp(team.numberTrim, team.numbers, best);
+                c.a = (byte)Mathf.RoundToInt(alpha * 255f);
+                pixels[py * texW + px] = c;
             }
         }
+        Texture2D texture = new Texture2D(texW, texH, TextureFormat.RGBA32, true) { wrapMode = TextureWrapMode.Clamp, name = "Number " + text };
+        texture.SetPixels32(pixels);
+        texture.Apply(true, true);
+        return texture;
+    }
+
+    static Material NumberMaterial(Texture2D texture, Material bodyMaterial)
+    {
+        Shader shader = Shader.Find("Standard");
+        Material material;
+        if (shader != null)
+        {
+            material = new Material(shader);
+            material.SetFloat("_Mode", 1f);   // Cutout
+            material.SetFloat("_Cutoff", 0.5f);
+            material.SetFloat("_Glossiness", 0.2f);
+            material.SetFloat("_Metallic", 0f);
+            material.SetOverrideTag("RenderType", "TransparentCutout");
+            material.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.One);
+            material.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.Zero);
+            material.SetInt("_ZWrite", 1);
+            material.EnableKeyword("_ALPHATEST_ON");
+            material.DisableKeyword("_ALPHABLEND_ON");
+            material.DisableKeyword("_ALPHAPREMULTIPLY_ON");
+            material.renderQueue = (int)UnityEngine.Rendering.RenderQueue.AlphaTest;
+        }
+        else
+        {
+            material = new Material(bodyMaterial);
+            Debug.LogWarning("Uniforms: the Standard shader isn't available; the numbers may show a box around them.");
+        }
+        material.mainTexture = texture;
+        material.name = texture.name;
+        return material;
     }
 
     static Texture2D Digits()
@@ -289,46 +426,6 @@ public static class Uniforms
             }
         }
         return digits;
-    }
-
-    /// <summary>Paints the number (1 or 2 block digits) over the number texels, with a thin trim.</summary>
-    static void PaintNumber(Color32[] colors, List<NumberTexel> texels, int number, float numberHeight, float center, bool front, Team team)
-    {
-        Texture2D font = Digits();
-        if (font == null || texels.Count == 0)
-        {
-            return;
-        }
-        string text = Mathf.Clamp(number, 0, 99).ToString();
-        float digitWidth = numberHeight * 0.58f;        // one digit (the glyph cells are 128 x 200)
-        float gap = numberHeight * 0.06f;
-        float totalWidth = text.Length * digitWidth + (text.Length - 1) * gap;
-        float trim = numberHeight * 0.05f;
-        int cellW = font.width / 10, cellH = font.height;
-        foreach (NumberTexel n in texels)
-        {
-            // Across the number as seen by someone looking at it: from the front his right side is on their left.
-            float across = (front ? -n.x : n.x) + 0.5f * totalWidth;
-            float up = n.y - (center - 0.5f * numberHeight);
-            float best = 0f, bestTrim = 0f;
-            for (int d = 0; d < text.Length; d++)
-            {
-                float left = d * (digitWidth + gap);
-                int digit = text[d] - '0';
-                best = Mathf.Max(best, Sample(font, digit, cellW, cellH, (across - left) / digitWidth, up / numberHeight));
-                // Trim: the glyph grown a little (sampled around the texel).
-                for (int k = 0; k < 8 && bestTrim < 0.99f; k++)
-                {
-                    float ang = k * Mathf.PI / 4f;
-                    float ox = Mathf.Cos(ang) * trim, oy = Mathf.Sin(ang) * trim;
-                    bestTrim = Mathf.Max(bestTrim, Sample(font, digit, cellW, cellH, (across + ox - left) / digitWidth, (up + oy) / numberHeight));
-                }
-            }
-            if (best <= 0.01f && bestTrim <= 0.01f) continue;
-            Color32 c = colors[n.index];
-            Color32 withTrim = Color32.Lerp(c, team.numberTrim, bestTrim);
-            colors[n.index] = Color32.Lerp(withTrim, team.numbers, best);
-        }
     }
 
     static float Sample(Texture2D font, int digit, int cellW, int cellH, float u, float v)
