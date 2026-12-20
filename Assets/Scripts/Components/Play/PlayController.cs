@@ -177,12 +177,9 @@ public class PlayController : MonoBehaviour
     string MikeName => IdMike >= 0 && IdMike < Front.Count && Front[IdMike] != null ? Front[IdMike].positionName : "-";
 
     /// <summary>
-    /// The protection, counted from the Mike the QB ID'd (as in Madden): the lineman nearest the Mike (side to
-    /// side) takes him; the linemen beside him take the next men of the front outward on each side, in order.
-    /// Whoever's left over at the ends of the front is unblocked - if he rushes, he's free. A lineman whose man
-    /// drops into coverage helps a teammate (he doesn't chase a free rusher wide of him).
-    /// With the LMLB ID'd (the default) the count runs out on the right before the LOLB, so the LOLB comes free;
-    /// ID the LOLB and the line slides right to pick him up, leaving the RE unblocked on the backside, and so on.
+    /// The protection: the tackles block the outside down linemen on their sides; the rest of the line takes the
+    /// nearest rusher nobody is blocking yet (down linemen first, then blitzers within 3 yards of him). Anyone left
+    /// over helps a teammate (double team). Rushers nobody could reach come free.
     /// </summary>
     void AssignProtection()
     {
@@ -198,30 +195,65 @@ public class PlayController : MonoBehaviour
         {
             return;
         }
-        int m = Mathf.Clamp(IdMike, 0, Front.Count - 1);
-        float X(Transform t) => Vector3.Dot(t.position - Los, Right);
-        int anchor = 0;
-        float best = float.MaxValue;
-        for (int i = 0; i < Linemen.Count; i++)
+        // Every down lineman gets a blocker: the tackles take the outside down linemen on their sides, then the
+        // rest of the line, closest pair first, takes the nearest rusher nobody has yet (down linemen before
+        // blitzers). A lineman with nobody within reach is left free to help a teammate (double team).
+        float X(Transform t) => Vector3.Dot(t.position - Los, Right) / Yard;
+        var rushers = new List<FieldPlayer>();
+        foreach (FieldPlayer d in Front)
         {
-            float d = Mathf.Abs(X(Linemen[i].transform) - X(Front[m].transform));
-            if (d < best)
+            if (d != null && d.IsRusher) rushers.Add(d);
+        }
+        var downLinemen = rushers.FindAll(d => d.stanceHands == FieldPlayer.StanceHands.ThreePoint);
+        var free = new List<FieldPlayer>();
+        foreach (FieldPlayer o in Linemen)
+        {
+            if (o != null) free.Add(o);
+        }
+        void Pair(FieldPlayer o, FieldPlayer d)
+        {
+            o.opponent = d;
+            d.opponent = o;
+            free.Remove(o);
+        }
+        FieldPlayer leftTackle = free.Count > 0 ? free[0] : null, rightTackle = free.Count > 1 ? free[free.Count - 1] : null;
+        FieldPlayer leftMost = null, rightMost = null;
+        foreach (FieldPlayer d in downLinemen)
+        {
+            if (leftMost == null || X(d.transform) < X(leftMost.transform)) leftMost = d;
+            if (rightMost == null || X(d.transform) > X(rightMost.transform)) rightMost = d;
+        }
+        if (leftTackle != null && leftMost != null) Pair(leftTackle, leftMost);
+        if (rightTackle != null && rightMost != null && rightMost.opponent == null) Pair(rightTackle, rightMost);
+        const float reachYards = 3f;
+        foreach (List<FieldPlayer> group in new[] { downLinemen, rushers })
+        {
+            while (free.Count > 0)
             {
-                best = d;
-                anchor = i;
+                FieldPlayer bestO = null, bestD = null;
+                float best = reachYards;
+                foreach (FieldPlayer o in free)
+                {
+                    foreach (FieldPlayer d in group)
+                    {
+                        if (d.opponent != null) continue;
+                        float gap = Mathf.Abs(X(o.transform) - X(d.transform));
+                        if (gap < best)
+                        {
+                            best = gap;
+                            bestO = o;
+                            bestD = d;
+                        }
+                    }
+                }
+                if (bestO == null) break;
+                Pair(bestO, bestD);
             }
         }
-        var report = new System.Text.StringBuilder($"Protection (Mike ID'd: {Front[m].positionName}):");
-        for (int i = 0; i < Linemen.Count; i++)
+        var report = new System.Text.StringBuilder("Protection:");
+        foreach (FieldPlayer o in Linemen)
         {
-            int f = m + (i - anchor);
-            FieldPlayer man = f >= 0 && f < Front.Count ? Front[f] : null;
-            Linemen[i].opponent = man;
-            if (man != null && man.opponent == null)
-            {
-                man.opponent = Linemen[i];
-            }
-            report.Append($" {Linemen[i].positionName}->{(man != null ? man.positionName : "nobody")}");
+            if (o != null) report.Append($" {o.positionName}->{(o.opponent != null ? o.opponent.positionName : "help")}");
         }
         foreach (FieldPlayer d in Front)
         {
@@ -447,9 +479,9 @@ public class PlayController : MonoBehaviour
         SetStance(lmlb, 0.12f, 20f, 12f);
         lmlb.topSpeedMph = 16.5f;
         lmlb.rushDelay = 0.1f;
-        // His blitz loops out through the B gap (between the RG and RT) - Sam Mike 1's curl - then, once he's
+        // His blitz loops outside the LE - Sam Mike 1's curl - then, once he's
         // into the backfield untouched, he breaks straight at the QB.
-        lmlb.rushLaneOffsetYards = 0.8f;
+        lmlb.rushLaneOffsetYards = 2.4f;   // 1.6 + 2.4 = 4 yards out: outside the LE (2.9), inside the LOLB (5.5)
 
         FieldPlayer nickel = Spawn(template, "Nickel", false, 7.1f, 5f, back, 0.98f, 0.98f);
         FieldPlayer ss = Spawn(template, "SS", false, 5f, 6.5f, back, 1f, 1f);

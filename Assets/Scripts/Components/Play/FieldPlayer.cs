@@ -432,8 +432,10 @@ public class FieldPlayer : MonoBehaviour
                 rushLaneX = startX + side * rushLaneOffsetYards;
                 rushLaneSet = true;
             }
-            float qbDepth = Vector3.Dot(qbT.position - play.Los, play.Downfield);
-            Vector3 lane = play.Los + play.Right * (rushLaneX * Yard) + play.Downfield * qbDepth;
+            // (Aim through his lane at the line itself - a yard past where he'll break for the QB - so a blitzer
+            // coming from depth crosses the line out in his lane, not on the way there.)
+            float laneDepth = -(rushBendPastLineYards + 1f) * Yard;
+            Vector3 lane = play.Los + play.Right * (rushLaneX * Yard) + play.Downfield * laneDepth;
             Vector3 toLane = Flat(lane - transform.position);
             return toLane.sqrMagnitude > 1e-4f ? toLane.normalized * TopSpeed : Vector3.zero;
         }
