@@ -177,9 +177,9 @@ public class PlayController : MonoBehaviour
     string MikeName => IdMike >= 0 && IdMike < Front.Count && Front[IdMike] != null ? Front[IdMike].positionName : "-";
 
     /// <summary>
-    /// The protection: the tackles block the outside down linemen on their sides; the rest of the line takes the
-    /// nearest rusher nobody is blocking yet (down linemen first, then blitzers within 3 yards of him). Anyone left
-    /// over helps a teammate (double team). Rushers nobody could reach come free.
+    /// The protection: the tackles block the outside men on the line on their sides (the RE, and the LOLB on the
+    /// edge); the rest of the line takes the nearest man on the line nobody is blocking yet (RG the LE, C the DT).
+    /// Anyone left over helps a teammate (double team). Blitzers from depth aren't picked up yet.
     /// </summary>
     void AssignProtection()
     {
@@ -204,7 +204,9 @@ public class PlayController : MonoBehaviour
         {
             if (d != null && d.IsRusher) rushers.Add(d);
         }
-        var downLinemen = rushers.FindAll(d => d.stanceHands == FieldPlayer.StanceHands.ThreePoint);
+        // The men on the line: rushers lined up within a yard and a half of the ball (the down linemen and the
+        // edge rusher in his stance on the line), not the backers blitzing from depth.
+        var downLinemen = rushers.FindAll(d => Vector3.Dot(d.transform.position - Los, Downfield) < 1.5f * Yard);
         var free = new List<FieldPlayer>();
         foreach (FieldPlayer o in Linemen)
         {
@@ -226,7 +228,7 @@ public class PlayController : MonoBehaviour
         if (leftTackle != null && leftMost != null) Pair(leftTackle, leftMost);
         if (rightTackle != null && rightMost != null && rightMost.opponent == null) Pair(rightTackle, rightMost);
         const float reachYards = 3f;
-        foreach (List<FieldPlayer> group in new[] { downLinemen, rushers })
+        foreach (List<FieldPlayer> group in new[] { downLinemen })   // (blitzers: later)
         {
             while (free.Count > 0)
             {
