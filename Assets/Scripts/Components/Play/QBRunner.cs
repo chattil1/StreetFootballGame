@@ -8,6 +8,9 @@ using UnityEngine.InputSystem;
 /// WR's run animation (the QB's Animator switches to the WR's controller while he runs and back to his own when he
 /// stops or throws) and run arm swing, his other arm carrying the ball at his chest.
 ///
+/// Scrambling: behind the line he runs with the ball up in both hands, ready to throw on the run; once he crosses
+/// the line of scrimmage he can't throw any more - he tucks it high and tight and runs, and defenders tackle him.
+///
 /// Before the snap he's in the shotgun stance (knees bent, hands out in front for the snap). Pressing a throw button stops him and
 /// turns him to face the receiver for the throw. The camera follows him (same offset) until the ball is thrown.
 /// </summary>
@@ -37,6 +40,7 @@ public class QBRunner : MonoBehaviour
     Transform cameraTransform;
     Vector3 lastPosition;
     int ballArm = -2;
+    float tuck;
     float underCenter = 1f;
     float groundY;
     Rigidbody rb;
@@ -236,14 +240,32 @@ public class QBRunner : MonoBehaviour
             }
             float running = Mathf.Clamp01(velocity.magnitude / Mathf.Max(1e-3f, 0.3f * topSpeedMph * 0.44704f * UnitsPerMeter));
             body.RunArms(running, 1f, ballArm);
+            // Scrambling: behind the line he keeps the ball up in front of his chest in both hands, ready to throw
+            // on the run; once he crosses the line he's a runner - ball tucked high and tight under his arm, the
+            // other arm pumping.
+            bool pastLine = Vector3.Dot(transform.position - play.Los, play.Downfield) > 0f;
+            tuck = Mathf.MoveTowards(tuck, pastLine ? 1f : 0f, Time.deltaTime / 0.2f);
             if (ballArm >= 0)
             {
-                // Ball arm: carry it at his chest (hand in front, elbow in at his side).
                 float side = ProceduralBody.Side(ballArm);
+                int other = 1 - ballArm;
                 Vector3 forward = body.Forward, right = body.Right;
                 Vector3 shoulders = 0.5f * (body.upperArm[0].position + body.upperArm[1].position);
-                Vector3 carry = shoulders + forward * (0.32f * body.armLength) - Vector3.up * (0.45f * body.armLength) + right * (side * 0.12f * body.armLength);
-                body.ReachArm(ballArm, carry, -forward * 0.5f + right * (side * 0.5f) - Vector3.up * 0.7f, 1f);
+                // Ready: ball in front of the middle of his chest, a touch to the ball side.
+                Vector3 ready = shoulders + forward * (0.4f * body.armLength) - Vector3.up * (0.38f * body.armLength) + right * (side * 0.06f * body.armLength);
+                // Tucked: ball hand at the front of his own side of the chest, forearm along the ball, elbow in tight.
+                Vector3 tucked = body.upperArm[ballArm].position + forward * (0.22f * body.armLength) - Vector3.up * (0.55f * body.armLength) - right * (side * 0.04f * body.armLength);
+                Vector3 carry = Vector3.Lerp(ready, tucked, tuck);
+                Vector3 elbow = Vector3.Lerp(-forward * 0.5f + right * (side * 0.5f) - Vector3.up * 0.7f,
+                                             -forward * 0.7f + right * (side * 0.25f) - Vector3.up * 0.6f, tuck);
+                body.ReachArm(ballArm, carry, elbow, 1f);
+                if (tuck < 0.999f && body.hand[ballArm] != null)
+                {
+                    // Off hand on the ball (the other side of it).
+                    Vector3 ballAt = qb.football != null ? qb.football.transform.position : body.hand[ballArm].position;
+                    Vector3 offHand = ballAt - right * (side * 0.12f * body.armLength) + forward * (0.03f * body.armLength);
+                    body.ReachArm(other, offHand, -forward * 0.4f - right * (side * 0.6f) - Vector3.up * 0.7f, 1f - tuck);
+                }
             }
         }
     }

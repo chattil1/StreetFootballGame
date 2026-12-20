@@ -269,7 +269,14 @@ public class FieldPlayer : MonoBehaviour
         {
             if (!offense && carrier != transform)
             {
-                return Pursue(carrier, play.CarrierVelocity, 1.3f * Yard, TopSpeed);
+                // The QB scrambling past the line: whoever gets to him first takes him down.
+                if (carrier == play.qb.transform && play.QBHasBall && !lockedUp
+                    && Flat(carrier.position - transform.position).magnitude <= play.DiveRangeMeters * UnitsPerMeter)
+                {
+                    StartSack(play);
+                    return Vector3.zero;
+                }
+                return Pursue(carrier, play.CarrierVelocity, carrier == play.qb.transform ? 0f : 1.3f * Yard, TopSpeed);
             }
             if (offense && job == Job.Route)
             {

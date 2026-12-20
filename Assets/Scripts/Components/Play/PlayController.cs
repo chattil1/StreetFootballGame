@@ -142,11 +142,14 @@ public class PlayController : MonoBehaviour
     /// <summary>Whether the QB may throw now: only once the snap is in his hands (and he isn't being sacked).</summary>
     public static bool ThrowAllowed()
     {
-        return !Enabled || (Instance != null && Instance.state == State.Live && !Instance.sacked);
+        return !Enabled || (Instance != null && Instance.state == State.Live && !Instance.sacked && !Instance.QBPastLine);
     }
 
     /// <summary>The QB still has the ball in his hands (a rusher can sack him): after the snap, before the throw.</summary>
     public bool QBHasBall => state == State.Live && qb != null && !qb.thrown && !sacked && (qbRunner == null || !qbRunner.Throwing);
+
+    /// <summary>The QB has run across the line of scrimmage with the ball: he's a runner now (no forward pass).</summary>
+    public bool QBPastLine => qb != null && !qb.thrown && Vector3.Dot(qb.transform.position - Los, Downfield) > 0f;
 
     public float QBTopSpeed => qbRunner != null ? qbRunner.topSpeedMph * 0.44704f * UnitsPerMeter : 8f * UnitsPerMeter;
 
@@ -159,7 +162,13 @@ public class PlayController : MonoBehaviour
         }
         sacked = true;
         sacker = rusher;
-        PlayFlow.ShowBanner("SACKED");
+        // Behind the line it's a sack; past it, he was tackled on a scramble.
+        bool scramble = QBPastLine;
+        PlayFlow.ShowBanner(scramble ? "TACKLED" : "SACKED");
+        if (scramble)
+        {
+            Debug.Log($"QB scramble: tackled by {rusher.positionName} {Vector3.Dot(qb.transform.position - Los, Downfield) / Yard:F1} yards past the line.");
+        }
         PlayFlow.TackleStarted();
         Debug.Log($"Sack: {rusher.positionName} came free ({Time.time - SnapTime:F1} s after the snap). Mike ID'd: {MikeName}.");
         return true;
