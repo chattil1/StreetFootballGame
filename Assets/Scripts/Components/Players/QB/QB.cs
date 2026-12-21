@@ -298,6 +298,32 @@ public class QB : MonoBehaviour
         }
     }
 
+    /// <summary>Where a pass to receiver would be aimed if it left his hand in timeToRelease seconds: the receiver's
+    /// catch palm led by his run for the release time plus the air time (the same solve the throw uses).</summary>
+    public Vector3 EstimateThrowTarget(GameObject receiverObject, float timeToRelease)
+    {
+        WR receiver = receiverObject != null ? receiverObject.GetComponent<WR>() : null;
+        if (receiver == null)
+        {
+            return receiverObject != null ? receiverObject.transform.position : transform.position + transform.forward;
+        }
+        Vector3 from = football != null ? football.transform.position : transform.position;
+        Vector3 palm = receiver.GetLeftPalmCatchPosition();
+        float unitsPerYard = Mathf.Max(1e-3f, receiver.GetUnitsPerMeter() * 0.9144f);
+        float air = 4f;
+        Vector3 led = palm;
+        if (useRealWorldPassSpeed)
+        {
+            air = PassAirTime(Vector3.ProjectOnPlane(palm - from, Vector3.up).magnitude / unitsPerYard);
+            for (int i = 0; i < 4; i++)
+            {
+                led = palm + receiver.PredictRunDisplacement(Mathf.Max(0f, timeToRelease) + air);
+                air = PassAirTime(Vector3.ProjectOnPlane(led - from, Vector3.up).magnitude / unitsPerYard);
+            }
+        }
+        return palm + receiver.PredictRunDisplacement(Mathf.Max(0f, timeToRelease) + air);
+    }
+
     /// <summary>The spot the pass is aimed at (the receiver's catch palm when it arrives).</summary>
     public Vector3 GetThrowTarget()
     {
