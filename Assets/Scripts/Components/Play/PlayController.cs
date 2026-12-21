@@ -321,6 +321,14 @@ public class PlayController : MonoBehaviour
     }
 
     /// <summary>A throw button was pressed: stop the QB's run and turn him to the receiver.</summary>
+    /// <summary>Throw on the run (RT held): the QB throws without stopping (QBRunner's code animation); release
+    /// is called as the ball leaves his hand. False if it isn't a throw on the run (the normal throw goes on).</summary>
+    public static bool TryThrowOnRun(GameObject receiver, System.Action release)
+    {
+        return Instance != null && Instance.qbRunner != null && QBRunner.ThrowOnRunHeld()
+               && Instance.qbRunner.BeginRunningThrow(receiver, release);
+    }
+
     public static void BeforeThrow(GameObject receiver)
     {
         if (Instance != null && Instance.qbRunner != null)

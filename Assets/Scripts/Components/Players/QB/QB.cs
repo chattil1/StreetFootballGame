@@ -1804,10 +1804,32 @@ public class QB : MonoBehaviour
 
     }
 
+    /// <summary>Throw on the run (RT + the throw button): no stop and no throw animation - QBRunner's code
+    /// animation throws while he keeps running and calls ReleaseFootball as the ball leaves his hand.</summary>
+    bool StartRunningThrow(GameObject receiver, bool toB)
+    {
+        if (!PlayController.TryThrowOnRun(receiver, ReleaseFootball))
+        {
+            return false;
+        }
+        throwBPerformed = toB;
+        wrPosition = receiver.transform.position;
+        receiver.GetComponent<WR>().SetCanSetThrowTarget(true);
+        timeThrowStarted = Time.time;
+        timeOfPreviousThrowFrame = Time.time;
+        positionOfCameraWhenStartingThrow = mainCamera.transform.position;
+        cameraSetForLaunch = true; // (the normal throw sets this as its animation winds up; the in-air camera needs it)
+        return true;
+    }
+
     private void OnThrowPerformed(InputAction.CallbackContext context) {
         if (!PlayController.ThrowAllowed() || thrown)
         {
             return; // (full-team play: not until the snap is in his hands; one throw per play)
+        }
+        if (StartRunningThrow(wrX, false))
+        {
+            return; // (RT held: throwing on the run)
         }
         PlayController.BeforeThrow(wrX);
         wrPosition = wrX.transform.position;
@@ -1825,6 +1847,10 @@ public class QB : MonoBehaviour
         if (!PlayController.ThrowAllowed() || thrown)
         {
             return; // (full-team play: not until the snap is in his hands; one throw per play)
+        }
+        if (StartRunningThrow(wrB, true))
+        {
+            return; // (RT held: throwing on the run)
         }
         PlayController.BeforeThrow(wrB);
         throwBPerformed = true;

@@ -41,6 +41,19 @@ public class QBRunner : MonoBehaviour
     Vector3 lastPosition;
     int ballArm = -2;
     float tuck;
+
+    [Header("Throw on the run (hold RT + a throw button)")]
+    [Tooltip("Seconds from the button to the ball leaving his hand (wind-up and arm coming through).")]
+    public float runThrowReleaseSeconds = 0.3f;
+    [Tooltip("Seconds of follow-through after the release before his arms go back to running.")]
+    public float runThrowFollowSeconds = 0.3f;
+    [Tooltip("His running speed while he throws (fraction of the stick's speed).")]
+    public float runThrowSpeedFactor = 0.8f;
+    bool runThrow;
+    bool runThrowReleased;
+    float runThrowStart = -1f;
+    Transform runThrowTarget;
+    System.Action runThrowRelease;
     float underCenter = 1f;
     float groundY;
     Rigidbody rb;
@@ -101,6 +114,42 @@ public class QBRunner : MonoBehaviour
 
     public bool Throwing => qb != null && (qb.thrown || (!usingRunController && animator != null && animator.GetBool("isThrowing")));
 
+    /// <summary>The throw-on-the-run modifier is held: right trigger on a pad, or Left Shift on the keyboard.</summary>
+    public static bool ThrowOnRunHeld()
+    {
+        foreach (Gamepad pad in Gamepad.all)
+        {
+            if (pad.rightTrigger.ReadValue() > 0.4f)
+            {
+                return true;
+            }
+        }
+        return Keyboard.current != null && Keyboard.current.leftShiftKey.isPressed;
+    }
+
+    /// <summary>
+    /// Throw on the run: he keeps running where the stick says while his upper body throws (code animation:
+    /// shoulders turn side-on with the ball back by his ear and the other arm pointing at the receiver, then the
+    /// shoulders whip round, the arm comes over the top and the ball leaves his hand, then the follow-through
+    /// across his body). release is called at the moment the ball leaves his hand.
+    /// </summary>
+    public bool BeginRunningThrow(GameObject receiver, System.Action release)
+    {
+        if (runThrow || receiver == null || !body.Ready)
+        {
+            return false;
+        }
+        runThrow = true;
+        runThrowReleased = false;
+        runThrowStart = Time.time;
+        runThrowTarget = receiver.transform;
+        runThrowRelease = release;
+        return true;
+    }
+
+    public bool ThrowingOnRun => runThrow;
+
+
     void Update()
     {
         long perfStart = PlayPerf.Now;
@@ -119,7 +168,7 @@ public class QBRunner : MonoBehaviour
         float mphToUnits = 0.44704f * UnitsPerMeter;
         float topSpeed = topSpeedMph * mphToUnits;
         float acceleration = accelerationMphPerSecond * mphToUnits;
-        bool canRun = play.Live && !Throwing && !play.PlayOver;
+        bool canRun = play.Live && (!Throwing || runThrow) && !play.PlayOver;
         Vector2 stick = canRun ? ReadStick() : Vector2.zero;
         position = transform.position;
 
@@ -130,7 +179,7 @@ public class QBRunner : MonoBehaviour
             Quaternion want = Quaternion.LookRotation(wantDirection, Vector3.up);
             transform.rotation = Quaternion.RotateTowards(transform.rotation, want, turnSpeed * dt);
             Vector3 forward = Vector3.ProjectOnPlane(transform.forward, Vector3.up).normalized;
-            Vector3 wantVelocity = forward * topSpeed * Mathf.Clamp01(stick.magnitude * 1.25f);
+            Vector3 wantVelocity = forward * topSpeed * Mathf.Clamp01(stick.magnitude * 1.25f) * (runThrow ? runThrowSpeedFactor : 1f);
             float turning = velocity.sqrMagnitude > 1e-4f ? Mathf.Clamp01(Vector3.Angle(velocity, wantVelocity) / 45f) : 0f;
             velocity = Vector3.MoveTowards(velocity, wantVelocity, acceleration * Mathf.Lerp(1f, 3f, turning) * dt);
             UseRunController(true);
@@ -232,6 +281,11 @@ public class QBRunner : MonoBehaviour
                 body.ReachArm(i, hands + right * (side * 0.06f * body.height), -forward * 0.3f + right * (side * 0.8f) - Vector3.up * 0.5f, underCenter);
             }
         }
+        if (runThrow)
+        {
+            RunningThrowPose(play);
+            return;
+        }
         if (usingRunController)
         {
             if (ballArm == -2)
@@ -239,13 +293,13 @@ public class QBRunner : MonoBehaviour
                 ballArm = qb.football != null && qb.football.transform.parent != null ? body.ArmOf(qb.football.transform.parent) : -1;
             }
             float running = Mathf.Clamp01(velocity.magnitude / Mathf.Max(1e-3f, 0.3f * topSpeedMph * 0.44704f * UnitsPerMeter));
-            body.RunArms(running, 1f, ballArm);
+            body.RunArms(running, 1f, qb.thrown ? -1 : ballArm);
             // Scrambling: behind the line he keeps the ball up in front of his chest in both hands, ready to throw
             // on the run; once he crosses the line he's a runner - ball tucked high and tight under his arm, the
             // other arm pumping.
             bool pastLine = Vector3.Dot(transform.position - play.Los, play.Downfield) > 0f;
             tuck = Mathf.MoveTowards(tuck, pastLine ? 1f : 0f, Time.deltaTime / 0.2f);
-            if (ballArm >= 0)
+            if (ballArm >= 0 && !qb.thrown)
             {
                 float side = ProceduralBody.Side(ballArm);
                 int other = 1 - ballArm;
@@ -267,6 +321,79 @@ public class QBRunner : MonoBehaviour
                     body.ReachArm(other, offHand, -forward * 0.4f - right * (side * 0.6f) - Vector3.up * 0.7f, 1f - tuck);
                 }
             }
+        }
+    }
+
+    static float Smooth(float a, float b, float t) => Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(a, b, t));
+
+    /// <summary>The upper body of the throw on the run (his legs keep running under it).</summary>
+    void RunningThrowPose(PlayController play)
+    {
+        if (ballArm == -2)
+        {
+            ballArm = qb.football != null && qb.football.transform.parent != null ? body.ArmOf(qb.football.transform.parent) : -1;
+        }
+        int arm = ballArm >= 0 ? ballArm : 1;
+        int other = 1 - arm;
+        float side = ProceduralBody.Side(arm);
+        float t = Time.time - runThrowStart;
+        float release = Mathf.Max(0.1f, runThrowReleaseSeconds);
+        float end = release + Mathf.Max(0.1f, runThrowFollowSeconds);
+
+        // Phases: 0 -> wind-up (cocked) by 55% of the way to the release; arm comes through to the release; then
+        // the follow-through; the last 30% of the follow-through blends back to the running arms.
+        float cock = Smooth(0f, 0.55f * release, t);
+        float through = Smooth(0.55f * release, release, t);
+        float follow = Smooth(release, release + 0.6f * (end - release), t);
+        float back = Smooth(release + 0.7f * (end - release), end, t);
+        float weight = 1f - back;
+
+        Vector3 forward = body.Forward;
+        Vector3 aim = runThrowTarget != null ? Vector3.ProjectOnPlane(runThrowTarget.position - transform.position, Vector3.up) : forward;
+        aim = aim.sqrMagnitude > 1e-4f ? aim.normalized : forward;
+        Vector3 aimRight = Vector3.Cross(Vector3.up, aim);
+
+        // Shoulders: side-on to the receiver for the wind-up (throwing shoulder back), whipping round to face him
+        // and past through the release and follow-through. The head stays on the receiver.
+        float chestYaw = Mathf.Lerp(Mathf.Lerp(0f, 70f * side, cock), -30f * side, Mathf.Max(through, follow));
+        Vector3 chest = Quaternion.AngleAxis(chestYaw, Vector3.up) * aim;
+        float twist = Mathf.Clamp(Vector3.SignedAngle(forward, chest, Vector3.up), -100f, 100f);
+        float headTurn = Mathf.Clamp(Vector3.SignedAngle(forward, aim, Vector3.up) - twist, -70f, 70f);
+        body.BendSpineAbout(Vector3.up, twist * weight, headTurn * weight);
+        body.BendSpineAbout(aimRight, 8f * follow * weight, 0f);   // a little forward lean into the follow-through
+        // His arms' run swing underneath (it shows again as the follow-through ends).
+        float running = Mathf.Clamp01(velocity.magnitude / Mathf.Max(1e-3f, 0.3f * topSpeedMph * 0.44704f * UnitsPerMeter));
+        body.RunArms(running, 1f);
+
+        float L = body.armLength;
+        Vector3 shoulder = body.upperArm[arm].position, otherShoulder = body.upperArm[other].position;
+        Vector3 shoulders = 0.5f * (shoulder + otherShoulder);
+        // Throwing hand: ready (ball at his chest) -> cocked (ball back by his ear) -> release (high, out in front
+        // toward the receiver) -> follow-through (down across his body to the other hip).
+        Vector3 ready = shoulders + aim * (0.4f * L) - Vector3.up * (0.38f * L) + aimRight * (side * 0.06f * L);
+        Vector3 cocked = shoulder + Vector3.up * (0.3f * L) - aim * (0.35f * L) + aimRight * (side * 0.12f * L);
+        Vector3 released = shoulder + Vector3.up * (0.35f * L) + aim * (0.55f * L);
+        Vector3 finished = shoulders - Vector3.up * (0.85f * L) + aim * (0.45f * L) - aimRight * (side * 0.35f * L);
+        Vector3 hand = Vector3.Lerp(Vector3.Lerp(Vector3.Lerp(ready, cocked, cock), released, through), finished, follow);
+        Vector3 elbow = Vector3.Lerp(Vector3.Lerp(-aim * 0.5f + aimRight * (side * 0.5f) - Vector3.up * 0.7f,
+                                                  aimRight * (side * 0.9f) - Vector3.up * 0.2f - aim * 0.3f, cock),
+                                     aimRight * (side * 0.6f) + aim * 0.4f - Vector3.up * 0.5f, Mathf.Max(through * 0.5f, follow));
+        body.ReachArm(arm, hand, elbow, weight);
+        // Other arm: points at the receiver in the wind-up, then tucks in to his chest as the shoulders come round.
+        Vector3 point = otherShoulder + aim * (0.8f * L) + Vector3.up * (0.05f * L);
+        Vector3 tucked = shoulders + aim * (0.25f * L) - Vector3.up * (0.45f * L) - aimRight * (side * 0.15f * L);
+        Vector3 offHand = Vector3.Lerp(Vector3.Lerp(ready - aimRight * (side * 0.12f * L), point, cock), tucked, Mathf.Max(through, follow));
+        body.ReachArm(other, offHand, -aimRight * (side * 0.7f) - Vector3.up * 0.6f, weight);
+
+        if (!runThrowReleased && t >= release)
+        {
+            runThrowReleased = true;
+            ballArm = -1; // (the ball's gone: both arms run from now on)
+            runThrowRelease?.Invoke();
+        }
+        if (t >= end)
+        {
+            runThrow = false;
         }
     }
 }
