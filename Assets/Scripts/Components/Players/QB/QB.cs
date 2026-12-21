@@ -1489,7 +1489,7 @@ public class QB : MonoBehaviour
         }
 
         int x = 0;
-        if (playerAnimator.GetBool("isThrowing") && !thrown) {
+        if (AnimatorThrowing() && !thrown) {
             if ((Time.time - timeThrowStarted) <= (13f / 60f))
             {
                 Vector3 targetCamPosition;
@@ -1802,6 +1802,24 @@ public class QB : MonoBehaviour
             }
         }
 
+    }
+
+    /// <summary>The throw animation is playing. (While he runs, his Animator has the WR's run controller, which
+    /// has no isThrowing parameter: reading it there logged "Parameter 'isThrowing' does not exist" every frame.)</summary>
+    bool AnimatorThrowing()
+    {
+        if (playerAnimator == null || playerAnimator.runtimeAnimatorController == null)
+        {
+            return false;
+        }
+        foreach (AnimatorControllerParameter parameter in playerAnimator.parameters)
+        {
+            if (parameter.name == "isThrowing")
+            {
+                return playerAnimator.GetBool("isThrowing");
+            }
+        }
+        return false;
     }
 
     /// <summary>Throw on the run (RT + the throw button): no stop and no throw animation - QBRunner's code
