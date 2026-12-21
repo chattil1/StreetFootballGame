@@ -366,10 +366,11 @@ public class QBRunner : MonoBehaviour
         float release = Mathf.Max(0.1f, runThrowReleaseSeconds);
         float end = release + Mathf.Max(0.1f, runThrowFollowSeconds);
 
-        // Phases: wind-up (to cocked) over the first 60% of the time to the release; the arm comes through to the
-        // release; then the follow-through; the last 30% of the follow-through blends back to the running arms.
-        float cock = Smooth(0f, 0.6f * release, t);
-        float through = Smooth(0.6f * release, release, t);
+        // Phases (after the Fleisig throwing phases): arm cocking takes most of the time to the release (75%); arm
+        // acceleration to the release is quick (the last 25%); then deceleration / follow-through; the last 30% of
+        // the follow-through blends back to the running arms.
+        float cock = Smooth(0f, 0.75f * release, t);
+        float through = Smooth(0.75f * release, release, t);
         float follow = Smooth(release, release + 0.6f * (end - release), t);
         float back = Smooth(release + 0.7f * (end - release), end, t);
         float weight = 1f - back;
@@ -379,15 +380,15 @@ public class QBRunner : MonoBehaviour
         aim = aim.sqrMagnitude > 1e-4f ? aim.normalized : forward;
         Vector3 aimRight = Vector3.Cross(Vector3.up, aim);
 
-        // Shoulders: they turn steadily (clockwise from above for a right-hander) to side-on for the wind-up, then
-        // whip back round to face the receiver and past. The twist is the angle to the receiver plus the shoulder
-        // turn, worked out without wrapping round at 180 degrees (that could flip him the other way for a frame).
-        float chestYaw = Mathf.Lerp(Mathf.Lerp(0f, 95f * side, cock), -30f * side, Mathf.Max(through, follow));
+        // Shoulders: they turn steadily (clockwise from above for a right-hander) to side-on while the arm cocks,
+        // whip round to square to the receiver at the release, and carry on past in the follow-through. (Worked
+        // out from the angle to the receiver plus the shoulder turn, without wrapping round at 180 degrees.)
+        float chestYaw = Mathf.Lerp(Mathf.Lerp(Mathf.Lerp(0f, 95f * side, cock), -5f * side, through), -40f * side, follow);
         float toAim = Vector3.SignedAngle(forward, aim, Vector3.up);
-        float twist = Mathf.Clamp(toAim * Mathf.Max(cock, Mathf.Max(through, follow)) + chestYaw, -115f, 115f);
-        float headTurn = Mathf.Clamp(toAim - twist, -70f, 70f);
+        float twist = Mathf.Clamp(toAim * Mathf.Max(cock, Mathf.Max(through, follow)) + chestYaw, -120f, 120f);
+        float headTurn = Mathf.Clamp(toAim - twist, -75f, 75f);
         body.BendSpineAbout(Vector3.up, twist * weight, headTurn * weight);
-        body.BendSpineAbout(aimRight, 8f * follow * weight, 0f);   // a little forward lean into the follow-through
+        body.BendSpineAbout(aimRight, 12f * follow * weight, 0f);   // he folds forward over the front leg after the release
         // His arms' run swing underneath (it shows again as the follow-through ends).
         float running = Mathf.Clamp01(velocity.magnitude / Mathf.Max(1e-3f, 0.3f * topSpeedMph * 0.44704f * UnitsPerMeter));
         body.RunArms(running, 1f);
@@ -399,38 +400,45 @@ public class QBRunner : MonoBehaviour
         float upperLen = Vector3.Distance(body.upperArm[arm].position, body.foreArm[arm].position);
         float foreLen = Vector3.Distance(body.foreArm[arm].position, body.hand[arm].position);
 
-        // The throwing arm's four poses, each as a hand spot and an elbow direction:
-        //  ready  - exactly his scramble carry (ball up at his chest), so the throw starts without a jump;
-        //  cocked - ball up behind his head, in toward his neck, upper arm out level with his shoulders;
-        //  release - arm up and out in front toward the receiver;
-        //  finish - down across his body to the other hip.
+        // His chest's own frame now (after the twist): out = along his shoulders toward the throwing arm, front =
+        // out of his chest, up. The arm's poses are set in this frame, so they turn with his shoulders - the
+        // shoulders' whip carries the arm through.
+        Vector3 outward = Vector3.ProjectOnPlane(shoulder - otherShoulder, Vector3.up);
+        outward = outward.sqrMagnitude > 1e-6f ? outward.normalized : rightNow * side;
+        Vector3 front = Vector3.Cross(outward * side, Vector3.up).normalized;
+        Vector3 up = Vector3.up;
+
+        // The throwing arm's poses, as the directions of the upper arm (u) and forearm (f):
+        //  ready  - his scramble carry (ball up at his chest), so the throw starts without a jump;
+        //  cocked - maximum external rotation: upper arm straight out to the side level with his shoulders, elbow
+        //           bent 90 degrees, forearm standing up and laid back, ball up behind his head;
+        //  release - the elbow still out to the side (a touch above the shoulder), the forearm whipped forward
+        //           over the top, hand high and in front;
+        //  finish - deceleration / follow-through: the arm comes down across his body to the far hip.
         Vector3 readyHand = shoulders + forwardNow * (0.4f * L) - Vector3.up * (0.38f * L) + rightNow * (side * 0.06f * L);
         Vector3 readyHint = -forwardNow * 0.5f + rightNow * (side * 0.5f) - Vector3.up * 0.7f;
-        Vector3 cockedHand = shoulder + Vector3.up * (0.42f * L) - aim * (0.42f * L) - aimRight * (side * 0.08f * L);
-        Vector3 cockedHint = aimRight * (side * 0.9f) + Vector3.up * 0.3f - aim * 0.15f;
-        Vector3 releaseHand = shoulder + Vector3.up * (0.35f * L) + aim * (0.55f * L);
-        Vector3 releaseHint = aimRight * (side * 0.6f) + aim * 0.4f + Vector3.up * 0.2f;
-        Vector3 finishHand = shoulders - Vector3.up * (0.85f * L) + aim * (0.45f * L) - aimRight * (side * 0.35f * L);
-        Vector3 finishHint = aimRight * (side * 0.6f) + aim * 0.4f - Vector3.up * 0.5f;
         ArmDirections(shoulder, readyHand, readyHint, upperLen, foreLen, out Vector3 u0, out Vector3 f0);
-        ArmDirections(shoulder, cockedHand, cockedHint, upperLen, foreLen, out Vector3 u1, out Vector3 f1);
-        ArmDirections(shoulder, releaseHand, releaseHint, upperLen, foreLen, out Vector3 u2, out Vector3 f2);
-        ArmDirections(shoulder, finishHand, finishHint, upperLen, foreLen, out Vector3 u3, out Vector3 f3);
-        // Swing the upper arm and forearm round (slerp) from pose to pose: the elbow lifts out to the side and bends
-        // the forearm up behind his head on the way to cocked.
+        Vector3 u1 = (outward * 0.97f + up * 0.12f - front * 0.12f).normalized;
+        Vector3 f1 = (up * 0.82f - front * 0.45f + outward * 0.1f).normalized;
+        Vector3 u2 = (outward * 0.8f + up * 0.4f + front * 0.35f).normalized;
+        Vector3 f2 = (front * 0.75f + up * 0.6f - outward * 0.1f).normalized;
+        Vector3 u3 = (front * 0.75f - up * 0.45f - outward * 0.35f).normalized;
+        Vector3 f3 = (-outward * 0.75f - up * 0.45f + front * 0.3f).normalized;
+        // Swing the upper arm and forearm round (slerp) from pose to pose: the elbow lifts out to the side as he
+        // cocks, the forearm lays back then whips forward over the top, the arm sweeps down across him.
         Vector3 upper = Vector3.Slerp(Vector3.Slerp(Vector3.Slerp(u0, u1, cock), u2, through), u3, follow);
         Vector3 fore = Vector3.Slerp(Vector3.Slerp(Vector3.Slerp(f0, f1, cock), f2, through), f3, follow);
         Vector3 elbowAt = shoulder + upper * upperLen;
         Vector3 hand = elbowAt + fore * foreLen;
         body.ReachArm(arm, hand, upper, weight);
 
-        // Other arm: from the ball (ready) out to point at the receiver in the wind-up, then tucked in to his
-        // chest as the shoulders come round.
+        // Glove arm: from the ball out to point at the receiver while he cocks, then pulled in to his side as the
+        // shoulders come round (elbow down by his ribs), staying tucked through the follow-through.
         Vector3 offReady = readyHand - rightNow * (side * 0.12f * L);
-        Vector3 point = otherShoulder + aim * (0.8f * L) + Vector3.up * (0.05f * L);
-        Vector3 tucked = shoulders + aim * (0.25f * L) - Vector3.up * (0.45f * L) - aimRight * (side * 0.15f * L);
+        Vector3 point = otherShoulder + aim * (0.8f * L) + Vector3.up * (0.1f * L);
+        Vector3 tucked = otherShoulder - up * (0.55f * L) + front * (0.25f * L) - outward * (0.1f * L);
         Vector3 offHand = Vector3.Lerp(Vector3.Lerp(offReady, point, cock), tucked, Mathf.Max(through, follow));
-        body.ReachArm(other, offHand, -aimRight * (side * 0.7f) - Vector3.up * 0.6f, weight);
+        body.ReachArm(other, offHand, -outward * 0.7f - Vector3.up * 0.6f, weight);
 
         if (!runThrowReleased && t >= release)
         {
