@@ -81,6 +81,7 @@ public class QBRunner : MonoBehaviour
         rb.detectCollisions = false;
         rb.interpolation = RigidbodyInterpolation.None;
         lastPosition = position;
+        QBTestCamera.Attach(transform); // close-up camera for recording him (Display 2; T shows it in the main view)
         GameObject cam = GameObject.Find("Camera");
         cameraTransform = cam != null ? cam.transform : (Camera.main != null ? Camera.main.transform : null);
     }
