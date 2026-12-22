@@ -515,43 +515,61 @@ public class QBRunner : MonoBehaviour
         Vector3 lateral = aimRight * side;
         Vector3 up = Vector3.up;
 
-        // The throwing arm's key poses, each a hand spot and an elbow direction (against the target: toward /
-        // lateral = out to the throwing side / up), turned into upper-arm and forearm directions that are swung
-        // (slerped) from pose to pose, so the arm moves round smoothly and never drops or cuts through his body.
+        // The throwing arm's key poses: a hand spot and an elbow direction each, laid out against the target
+        // (toward / lateral = out to the throwing side / up). The hand moves from spot to spot (eased), and the arm
+        // is solved to each in-between spot with the elbow direction blended the same way. The spots go round the
+        // OUTSIDE of his body - in front of the throwing shoulder, out to the side and back, up behind the head -
+        // so the hand never passes through his chest or drops to his hip on the way.
+        float reach = 0.98f * (upperLen + foreLen);
         Vector3[] hands = new Vector3[7];
         Vector3[] hints = new Vector3[7];
         // 0 - KF1: the scramble carry, ball at his chest in both hands (no jump at the start).
         hands[0] = shoulders + forwardNow * (0.4f * L) - Vector3.up * (0.38f * L) + rightNow * (side * 0.06f * L);
         hints[0] = -forwardNow * 0.5f + rightNow * (side * 0.5f) - Vector3.up * 0.7f;
-        // 1 - KF2-3: ball at the front of his throwing shoulder, chest high, both hands; elbow down and out.
-        hands[1] = shoulder + toward * (0.3f * L) - up * (0.2f * L) + lateral * (0.05f * L);
-        hints[1] = lateral * 0.6f - up * 0.6f - toward * 0.3f;
-        // 2 - KF4-5: the ball arm reaches back - ball behind the shoulder at shoulder height, elbow a little bent.
-        hands[2] = shoulder - toward * (0.7f * L) + lateral * (0.25f * L) + up * (0.08f * L);
-        hints[2] = lateral * 0.6f - up * 0.5f;
-        // 3 - KF6-7: elbow bent, ball up behind his head; upper arm out level with the shoulders.
-        hands[3] = shoulder - toward * (0.35f * L) + up * (0.55f * L) - lateral * (0.05f * L);
-        hints[3] = lateral * 0.9f - toward * 0.3f;
+        // 1 - KF2-3: ball up at the front of his throwing shoulder, a little below it, both hands; elbow out to the
+        // side and only a little down.
+        hands[1] = shoulder + toward * (0.35f * L) - up * (0.08f * L) + lateral * (0.08f * L);
+        hints[1] = lateral * 0.8f - up * 0.35f - toward * 0.2f;
+        // 2 - KF4-5: the ball arm out to the side and back - ball behind and outside the shoulder at shoulder
+        // height; elbow out to the side.
+        hands[2] = shoulder - toward * (0.45f * L) + lateral * (0.45f * L) + up * (0.1f * L);
+        hints[2] = lateral * 0.8f - up * 0.4f + toward * 0.1f;
+        // 3 - KF6-7: elbow at shoulder height out to the side, forearm up, ball up behind his head.
+        hands[3] = shoulder - toward * (0.3f * L) + up * (0.5f * L) + lateral * (0.08f * L);
+        hints[3] = lateral * 0.9f - toward * 0.25f - up * 0.1f;
         // 4 - KF8-9: the ball over his head on its way forward, elbow still out to the side.
-        hands[4] = shoulder + up * (0.85f * L) + toward * (0.15f * L) - lateral * (0.05f * L);
-        hints[4] = lateral * 0.8f + toward * 0.2f;
-        // 5 - KF10 (release): arm extended up high and forward beside his head.
-        hands[5] = shoulder + up * (0.75f * L) + toward * (0.55f * L);
-        hints[5] = lateral * 0.6f + toward * 0.3f;
+        hands[4] = shoulder + up * (0.8f * L) + toward * (0.12f * L) + lateral * (0.05f * L);
+        hints[4] = lateral * 0.85f + toward * 0.15f;
+        // 5 - KF10 (release): the arm fully extended, up high and forward beside his head.
+        hands[5] = shoulder + (up * 0.72f + toward * 0.62f + lateral * 0.22f).normalized * reach;
+        hints[5] = lateral * 0.7f + toward * 0.2f - up * 0.1f;
         // 6 - KF11 (follow-through): forward and down across the front of his body.
         hands[6] = shoulders + toward * (0.6f * L) - up * (0.6f * L) - lateral * (0.3f * L);
         hints[6] = lateral * 0.5f - up * 0.5f + toward * 0.3f;
-        ArmDirections(shoulder, hands[0], hints[0], upperLen, foreLen, out Vector3 upper, out Vector3 fore);
+        Vector3 hand = hands[0];
+        Vector3 hint = hints[0];
         for (int k = 1; k < 7; k++)
         {
             if (p.k[k] <= 0f) break;
-            ArmDirections(shoulder, hands[k], hints[k], upperLen, foreLen, out Vector3 uk, out Vector3 fk);
-            upper = Vector3.Slerp(upper, uk, p.k[k]);
-            fore = Vector3.Slerp(fore, fk, p.k[k]);
+            hand = Vector3.Lerp(hand, hands[k], p.k[k]);
+            hint = Vector3.Slerp(hint.normalized, hints[k].normalized, p.k[k]);
         }
-        Vector3 elbowAt = shoulder + upper * upperLen;
-        Vector3 hand = elbowAt + fore * foreLen;
-        body.ReachArm(arm, hand, upper, weight);
+        body.ReachArm(arm, hand, hint, weight);
+
+        // Wrist: from the cocked arm through the release his hand turns so it's behind and on the outside of the
+        // ball (the ball on the glove side of his palm, facing the target) - turning the hand about the forearm.
+        float turnIn = Mathf.Max(p.k[4], p.k[5]) * (1f - p.follow) * weight;
+        if (turnIn > 0f && body.hand[arm] != null && qb.football != null && qb.football.transform.parent != null)
+        {
+            Vector3 axis = (body.hand[arm].position - body.foreArm[arm].position).normalized;
+            Vector3 ballSide = Vector3.ProjectOnPlane(qb.football.transform.position - body.hand[arm].position, axis);
+            Vector3 wantSide = Vector3.ProjectOnPlane(-lateral * 0.7f + toward * 0.7f, axis);
+            if (ballSide.sqrMagnitude > 1e-6f && wantSide.sqrMagnitude > 1e-6f)
+            {
+                float roll = Vector3.SignedAngle(ballSide, wantSide, axis);
+                body.Turn(body.hand[arm], Quaternion.AngleAxis(roll * turnIn, axis));
+            }
+        }
 
         // Glove arm: on the ball (KF1-3), then off to the middle of his chest (KF4-5) and bent out in front at
         // chest height as he cocks (KF6-9), then pulled down to his glove-side hip through the release (KF10-11).
