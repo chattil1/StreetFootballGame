@@ -318,7 +318,7 @@ public class QBRunner : MonoBehaviour
                 Vector3 forward = body.Forward, right = body.Right;
                 Vector3 shoulders = 0.5f * (body.upperArm[0].position + body.upperArm[1].position);
                 // Ready: ball in front of the middle of his chest, a touch to the ball side.
-                Vector3 ready = shoulders + forward * (0.4f * body.armLength) - Vector3.up * (0.38f * body.armLength) + right * (side * 0.06f * body.armLength);
+                Vector3 ready = shoulders + forward * (0.55f * body.armLength) - Vector3.up * (0.32f * body.armLength) + right * (side * 0.08f * body.armLength);
                 // Tucked: ball hand at the front of his own side of the chest, forearm along the ball, elbow in tight.
                 Vector3 tucked = body.upperArm[ballArm].position + forward * (0.22f * body.armLength) - Vector3.up * (0.55f * body.armLength) - right * (side * 0.04f * body.armLength);
                 Vector3 carry = Vector3.Lerp(ready, tucked, tuck);
@@ -535,7 +535,7 @@ public class QBRunner : MonoBehaviour
         // (Placed from his shoulders' facing - the chest - not his hips'.)
         Vector3 chestFront = chest;
         Vector3 chestRight = Vector3.Cross(Vector3.up, chest);
-        hands[0] = shoulders + chestFront * (0.4f * L) - Vector3.up * (0.38f * L) + chestRight * (side * 0.06f * L);
+        hands[0] = shoulders + chestFront * (0.55f * L) - Vector3.up * (0.32f * L) + chestRight * (side * 0.08f * L);
         // elbow down by his side and a little out, as he carries it (KF1) - not back
         hints[0] = -Vector3.up * 0.85f + chestRight * (side * 0.35f) - chestFront * 0.1f;
         // 1 - KF2-3: ball up at the front of his throwing shoulder, a little below it, both hands; elbow out to the
@@ -580,11 +580,18 @@ public class QBRunner : MonoBehaviour
         {
             Vector3 axis = (body.hand[arm].position - body.foreArm[arm].position).normalized;
             Vector3 ballSide = Vector3.ProjectOnPlane(qb.football.transform.position - body.hand[arm].position, axis);
-            Vector3 wantSide = Vector3.ProjectOnPlane(-lateral * 0.7f + toward * 0.7f, axis);
-            if (ballSide.sqrMagnitude > 1e-6f && wantSide.sqrMagnitude > 1e-6f)
+            Vector3 wantSide = Vector3.ProjectOnPlane(-lateral * 0.8f + toward * 0.6f, axis);
+            if (ballSide.sqrMagnitude > 1e-8f && wantSide.sqrMagnitude > 1e-8f)
             {
                 float roll = Vector3.SignedAngle(ballSide, wantSide, axis);
-                body.Turn(body.hand[arm], Quaternion.AngleAxis(roll * turnIn, axis));
+                // (Set straight on the hand - after the arm is solved - not through Turn, which can undo a turn
+                // made earlier in the same frame by the run arms.)
+                body.hand[arm].rotation = Quaternion.AngleAxis(roll * turnIn, axis) * body.hand[arm].rotation;
+                if (!runThrowReleased && t + Time.deltaTime >= release)
+                {
+                    Vector3 now = qb.football.transform.position - body.hand[arm].position;
+                    Debug.Log($"Throw on the run, release: wrist rolled {roll:F0} deg; ball now {Vector3.Dot(now, -lateral) / L:F2} arm-lengths to the glove side of his hand (want > 0), {Vector3.Dot(now, toward) / L:F2} toward the target.");
+                }
             }
         }
 
