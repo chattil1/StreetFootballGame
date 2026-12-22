@@ -154,6 +154,74 @@ public class QBRunner : MonoBehaviour
 
     public bool ThrowingOnRun => runThrow;
 
+    [Header("Throwing form")]
+    [Tooltip("Moves the release spot (arm-lengths): x = out to his throwing side (negative = in toward his head), y = up, z = toward the target. The whole throw reshapes to it. Can be changed while playing.")]
+    public Vector3 runThrowReleaseOffset = Vector3.zero;
+    [Tooltip("Seconds the green release marker stays up after a test throw.")]
+    public float testReleaseMarkerSeconds = 1.5f;
+
+    Transform testBall;
+
+    /// <summary>The ball in his hand for the throw: the test ball during a test throw, else the game ball.</summary>
+    Transform HeldBall => testBall != null ? testBall : (qb != null && qb.football != null ? qb.football.transform : null);
+
+    /// <summary>Left stick (or WASD) pushed - the test throw needs it held with X.</summary>
+    public bool StickHeld() => ReadStick().sqrMagnitude > 0.09f;
+
+    /// <summary>
+    /// Test throw (before the snap): he goes through the throw-on-the-run motion with a stand-in ball in his
+    /// throwing hand (a copy of the game ball, held where the snap puts it), and a green dot flashes where the
+    /// ball is at the moment of release. Nothing is thrown; the stand-in disappears at the end.
+    /// </summary>
+    public bool BeginTestThrow(GameObject receiver, Transform holdParent, Vector3 holdLocalPosition, Quaternion holdLocalRotation, Vector3 holdLocalScale)
+    {
+        if (runThrow || receiver == null || holdParent == null || qb == null || qb.football == null || !body.Ready)
+        {
+            return false;
+        }
+        GameObject copy = Instantiate(qb.football);
+        copy.name = "Test Football";
+        foreach (Rigidbody r in copy.GetComponentsInChildren<Rigidbody>()) Destroy(r);
+        foreach (Collider c in copy.GetComponentsInChildren<Collider>()) Destroy(c);
+        foreach (MonoBehaviour m in copy.GetComponentsInChildren<MonoBehaviour>()) Destroy(m);
+        copy.transform.SetParent(holdParent, false);
+        copy.transform.localPosition = holdLocalPosition;
+        copy.transform.localRotation = holdLocalRotation;
+        copy.transform.localScale = holdLocalScale;
+        testBall = copy.transform;
+        ballArm = body.ArmOf(holdParent);
+        if (!BeginRunningThrow(receiver, MarkTestRelease))
+        {
+            Destroy(copy);
+            testBall = null;
+            ballArm = -2;
+            return false;
+        }
+        Debug.Log($"Test throw: release offset {runThrowReleaseOffset} (arm-lengths: x out to his throwing side, y up, z toward the target).");
+        return true;
+    }
+
+    /// <summary>The test throw's "release": a green dot where the ball is, and the stand-in ball hidden.</summary>
+    void MarkTestRelease()
+    {
+        if (testBall == null)
+        {
+            return;
+        }
+        GameObject dot = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+        dot.name = "Test Throw Release";
+        Destroy(dot.GetComponent<Collider>());
+        dot.transform.position = testBall.position;
+        dot.transform.localScale = Vector3.one * (0.12f * UnitsPerMeter);
+        Renderer renderer = dot.GetComponent<Renderer>();
+        Shader unlit = Shader.Find("Unlit/Color");
+        renderer.material = unlit != null ? new Material(unlit) : renderer.material;
+        renderer.material.color = Color.green;
+        Destroy(dot, Mathf.Max(0.1f, testReleaseMarkerSeconds));
+        foreach (Renderer r in testBall.GetComponentsInChildren<Renderer>()) r.enabled = false;
+        Debug.Log($"Test throw: released at {testBall.position} ({Vector3.Distance(testBall.position, body.upperArm[runThrowArm >= 0 ? runThrowArm : 1].position) / Mathf.Max(1e-3f, body.armLength):F2} arm-lengths from the shoulder).");
+    }
+
 
     void Update()
     {
@@ -283,7 +351,7 @@ public class QBRunner : MonoBehaviour
         // Out of the stance and back into his idle animation while the snap is in the air, so the ball arrives at
         // his idle hold.
         underCenter = play.Snapped ? Mathf.MoveTowards(underCenter, 0f, Time.deltaTime / Mathf.Max(0.05f, 0.8f * play.snapSeconds)) : 1f;
-        if (underCenter > 0.001f && !Throwing)
+        if (underCenter > 0.001f && !Throwing && !runThrow)
         {
             body.Crouch(0.06f, underCenter);
             body.BendSpine(12f, 6f, underCenter);
@@ -446,7 +514,9 @@ public class QBRunner : MonoBehaviour
         if (p.blendOut > 0f)
         {
             Vector2 stick = ReadStick();
-            Vector3 run = stick.sqrMagnitude > 0f ? new Vector3(stick.x, 0f, stick.y).normalized : runThrowStartForward;
+            // (A test throw before the snap turns him back to how he lined up, whatever the stick says.)
+            bool live = PlayController.Instance != null && PlayController.Instance.Live;
+            Vector3 run = live && stick.sqrMagnitude > 0f ? new Vector3(stick.x, 0f, stick.y).normalized : runThrowStartForward;
             facing = Quaternion.Slerp(facing, Quaternion.LookRotation(run, Vector3.up), p.blendOut);
         }
         return facing;
@@ -457,7 +527,8 @@ public class QBRunner : MonoBehaviour
     {
         if (ballArm == -2)
         {
-            ballArm = qb.football != null && qb.football.transform.parent != null ? body.ArmOf(qb.football.transform.parent) : -1;
+            Transform held = HeldBall;
+            ballArm = held != null && held.parent != null ? body.ArmOf(held.parent) : -1;
         }
         if (runThrowArm < 0)
         {
@@ -565,6 +636,17 @@ public class QBRunner : MonoBehaviour
         // 6 - KF11 (follow-through): forward and down across the front of his body.
         hands[6] = shoulder + (toward * 0.7f - up * 0.55f - lateral * 0.45f).normalized * (0.97f * reach);
         hints[6] = lateral * 0.5f - up * 0.5f + toward * 0.3f;
+        // Throwing form: the release spot moved by runThrowReleaseOffset (arm-lengths: x = out to his throwing
+        // side, y = up, z = toward the target), and the motion leading into it and out of it moved along with it
+        // (more the closer to the release), so the whole throw reshapes smoothly. The arm can't reach past its
+        // length: spots pushed further are pulled back in along the same line.
+        Vector3 offset = (lateral * runThrowReleaseOffset.x + up * runThrowReleaseOffset.y + toward * runThrowReleaseOffset.z) * L;
+        float[] offsetShare = { 0f, 0f, 0.2f, 0.5f, 0.8f, 1f, 0.5f };
+        for (int k = 2; k < 7; k++)
+        {
+            Vector3 moved = hands[k] + offset * offsetShare[k] - shoulder;
+            hands[k] = shoulder + Vector3.ClampMagnitude(moved, reach);
+        }
         Vector3 hand = hands[0];
         Vector3 hint = hints[0];
         for (int k = 1; k < 7; k++)
@@ -583,10 +665,11 @@ public class QBRunner : MonoBehaviour
         // Wrist: from the cocked arm through the release his hand turns so it's behind and on the outside of the
         // ball (the ball on the glove side of his palm, facing the target) - turning the hand about the forearm.
         float turnIn = Mathf.Max(p.k[4], p.k[5]) * (1f - p.follow) * weight;
-        if (turnIn > 0f && body.hand[arm] != null && qb.football != null && qb.football.transform.parent != null)
+        Transform heldBall = HeldBall;
+        if (turnIn > 0f && body.hand[arm] != null && heldBall != null && heldBall.parent != null)
         {
             Vector3 axis = (body.hand[arm].position - body.foreArm[arm].position).normalized;
-            Vector3 ballSide = Vector3.ProjectOnPlane(qb.football.transform.position - body.hand[arm].position, axis);
+            Vector3 ballSide = Vector3.ProjectOnPlane(heldBall.position - body.hand[arm].position, axis);
             Vector3 wantSide = Vector3.ProjectOnPlane(-lateral * 0.8f + toward * 0.6f, axis);
             if (ballSide.sqrMagnitude > 1e-8f && wantSide.sqrMagnitude > 1e-8f)
             {
@@ -596,7 +679,7 @@ public class QBRunner : MonoBehaviour
                 body.hand[arm].rotation = Quaternion.AngleAxis(roll * turnIn, axis) * body.hand[arm].rotation;
                 if (!runThrowReleased && t + Time.deltaTime >= runThrowReleaseFraction * release)
                 {
-                    Vector3 now = qb.football.transform.position - body.hand[arm].position;
+                    Vector3 now = heldBall.position - body.hand[arm].position;
                     Debug.Log($"Throw on the run, release: wrist rolled {roll:F0} deg; ball now {Vector3.Dot(now, -lateral) / L:F2} arm-lengths to the glove side of his hand (want > 0), {Vector3.Dot(now, toward) / L:F2} toward the target.");
                 }
             }
@@ -626,6 +709,12 @@ public class QBRunner : MonoBehaviour
             runThrow = false;
             runThrowArm = -1;
             runThrowStartForward = Vector3.zero;
+            if (testBall != null)
+            {
+                Destroy(testBall.gameObject);
+                testBall = null;
+                ballArm = -2; // (find the real ball's hand again after the snap)
+            }
         }
     }
 }

@@ -1867,6 +1867,10 @@ public class QB : MonoBehaviour
     }
 
     private void OnThrowPerformed(InputAction.CallbackContext context) {
+        if (!thrown && PlayController.TryTestThrow(wrX))
+        {
+            return; // (before the snap with the left stick pushed: a test of the throw motion, nothing thrown)
+        }
         if (!PlayController.ThrowAllowed() || thrown)
         {
             return; // (full-team play: not until the snap is in his hands; one throw per play)
@@ -1888,6 +1892,10 @@ public class QB : MonoBehaviour
 
     private void OnThrowBPerformed(InputAction.CallbackContext context)
     {
+        if (!thrown && PlayController.TryTestThrow(wrB))
+        {
+            return; // (before the snap with the left stick pushed: a test of the throw motion, nothing thrown)
+        }
         if (!PlayController.ThrowAllowed() || thrown)
         {
             return; // (full-team play: not until the snap is in his hands; one throw per play)
