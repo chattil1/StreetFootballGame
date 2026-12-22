@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
@@ -340,9 +341,93 @@ public class QBRunner : MonoBehaviour
         {
             return;
         }
+        // Swapping the controller rebinds the Animator: it restarts at the controller's DEFAULT state with every
+        // parameter back at its default, which for his QB controller isn't the pocket idle he was in (after a test
+        // throw he came back in a throw pose, arm up by his head and the other out to the side). So the QB
+        // controller's state, playback time and parameters are saved when leaving it and put back on return.
+        if (run)
+        {
+            SaveQBAnimatorState();
+        }
         usingRunController = run;
         animator.runtimeAnimatorController = run ? runController : qbController;
         animator.applyRootMotion = run ? false : qbRootMotion;
+        if (!run)
+        {
+            RestoreQBAnimatorState();
+        }
+    }
+
+    int[] qbLayerStates;
+    float[] qbLayerTimes;
+    readonly Dictionary<string, (AnimatorControllerParameterType type, float f, int i, bool b)> qbParameters =
+        new Dictionary<string, (AnimatorControllerParameterType, float, int, bool)>();
+    bool qbAnimatorSaved;
+
+    void SaveQBAnimatorState()
+    {
+        if (animator == null || animator.runtimeAnimatorController != qbController)
+        {
+            return;
+        }
+        int layers = animator.layerCount;
+        qbLayerStates = new int[layers];
+        qbLayerTimes = new float[layers];
+        for (int l = 0; l < layers; l++)
+        {
+            // (Mid-transition: the state it's going to is the one to come back to.)
+            AnimatorStateInfo info = animator.IsInTransition(l) ? animator.GetNextAnimatorStateInfo(l) : animator.GetCurrentAnimatorStateInfo(l);
+            qbLayerStates[l] = info.fullPathHash;
+            // (A looping state comes back at the same point in its loop; a one-shot one held at its end stays there.)
+            qbLayerTimes[l] = info.loop ? info.normalizedTime % 1f : Mathf.Min(info.normalizedTime, 1f);
+        }
+        qbParameters.Clear();
+        foreach (AnimatorControllerParameter parameter in animator.parameters)
+        {
+            switch (parameter.type)
+            {
+                case AnimatorControllerParameterType.Float:
+                    qbParameters[parameter.name] = (parameter.type, animator.GetFloat(parameter.nameHash), 0, false);
+                    break;
+                case AnimatorControllerParameterType.Int:
+                    qbParameters[parameter.name] = (parameter.type, 0f, animator.GetInteger(parameter.nameHash), false);
+                    break;
+                case AnimatorControllerParameterType.Bool:
+                    qbParameters[parameter.name] = (parameter.type, 0f, 0, animator.GetBool(parameter.nameHash));
+                    break;
+            }
+        }
+        qbAnimatorSaved = true;
+    }
+
+    void RestoreQBAnimatorState()
+    {
+        if (!qbAnimatorSaved || animator == null)
+        {
+            return;
+        }
+        qbAnimatorSaved = false;
+        foreach (AnimatorControllerParameter parameter in animator.parameters)
+        {
+            if (!qbParameters.TryGetValue(parameter.name, out var saved) || saved.type != parameter.type)
+            {
+                continue;
+            }
+            switch (parameter.type)
+            {
+                case AnimatorControllerParameterType.Float: animator.SetFloat(parameter.nameHash, saved.f); break;
+                case AnimatorControllerParameterType.Int: animator.SetInteger(parameter.nameHash, saved.i); break;
+                case AnimatorControllerParameterType.Bool: animator.SetBool(parameter.nameHash, saved.b); break;
+            }
+        }
+        for (int l = 0; l < qbLayerStates.Length && l < animator.layerCount; l++)
+        {
+            if (animator.HasState(l, qbLayerStates[l]))
+            {
+                animator.Play(qbLayerStates[l], l, qbLayerTimes[l]);
+            }
+        }
+        animator.Update(0f); // (pose him in it this frame, not one frame late)
     }
 
     /// <summary>He's sacked: the tackle moves and poses him from here.</summary>
