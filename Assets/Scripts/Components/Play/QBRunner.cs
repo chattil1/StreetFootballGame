@@ -528,7 +528,7 @@ public class QBRunner : MonoBehaviour
         // is solved to each in-between spot with the elbow direction blended the same way. The spots go round the
         // OUTSIDE of his body - in front of the throwing shoulder, out to the side and back, up behind the head -
         // so the hand never passes through his chest or drops to his hip on the way.
-        float reach = 0.98f * (upperLen + foreLen);
+        float reach = 0.995f * (upperLen + foreLen);
         Vector3[] hands = new Vector3[7];
         Vector3[] hints = new Vector3[7];
         // 0 - KF1: the scramble carry, ball at his chest in both hands (no jump at the start).
@@ -540,8 +540,10 @@ public class QBRunner : MonoBehaviour
         hints[0] = -Vector3.up * 0.85f + chestRight * (side * 0.35f) - chestFront * 0.1f;
         // 1 - KF2-3: ball up at the front of his throwing shoulder, a little below it, both hands; elbow out to the
         // side and only a little down.
-        hands[1] = shoulder + toward * (0.35f * L) - up * (0.08f * L) + lateral * (0.08f * L);
-        hints[1] = lateral * 0.8f - up * 0.35f - toward * 0.2f;
+        // (Laid out from his chest's facing, like KF1: at this point he's still turning, so "out to the side"
+        // against the target could point back into his chest.)
+        hands[1] = shoulder + chestFront * (0.45f * L) - up * (0.15f * L) + chestRight * (side * 0.06f * L);
+        hints[1] = chestRight * (side * 0.85f) - up * 0.45f;
         // 2 - KF4-5: the ball arm out to the side and back - ball behind and outside the shoulder at shoulder
         // height; elbow out to the side.
         hands[2] = shoulder - toward * (0.45f * L) + lateral * (0.45f * L) + up * (0.1f * L);
@@ -553,10 +555,10 @@ public class QBRunner : MonoBehaviour
         hands[4] = shoulder + up * (0.8f * L) + toward * (0.12f * L) + lateral * (0.05f * L);
         hints[4] = lateral * 0.7f + up * 0.5f + toward * 0.15f;
         // 5 - KF10 (release): the arm fully extended, up high and forward beside his head.
-        hands[5] = shoulder + (up * 0.78f + toward * 0.55f + lateral * 0.22f).normalized * (0.93f * reach);
+        hands[5] = shoulder + (up * 0.75f + toward * 0.6f + lateral * 0.22f).normalized * reach;
         hints[5] = lateral * 0.55f + up * 0.45f + toward * 0.2f;
         // 6 - KF11 (follow-through): forward and down across the front of his body.
-        hands[6] = shoulder + (toward * 0.7f - up * 0.55f - lateral * 0.45f).normalized * (0.95f * reach);
+        hands[6] = shoulder + (toward * 0.7f - up * 0.55f - lateral * 0.45f).normalized * (0.97f * reach);
         hints[6] = lateral * 0.5f - up * 0.5f + toward * 0.3f;
         Vector3 hand = hands[0];
         Vector3 hint = hints[0];
