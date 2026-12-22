@@ -322,13 +322,13 @@ public class PlayController : MonoBehaviour
 
     /// <summary>A throw button was pressed: stop the QB's run and turn him to the receiver.</summary>
     /// <summary>
-    /// Test throw before the snap (X with the left stick pushed): the QB goes through the throw-on-the-run motion
+    /// Test throw before the snap (X or B, play chosen, ball not yet snapped): the QB goes through the throw-on-the-run motion
     /// with a stand-in ball in his throwing hand and a green dot flashes at the release. False if not a test throw.
     /// </summary>
     public static bool TryTestThrow(GameObject receiver)
     {
         PlayController play = Instance;
-        if (play == null || play.state != State.PreSnap || play.qbRunner == null || !play.qbRunner.StickHeld())
+        if (play == null || play.state != State.PreSnap || play.qbRunner == null || GameObject.Find("Playbook_Canvas") != null)
         {
             return false;
         }

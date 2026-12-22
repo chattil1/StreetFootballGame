@@ -166,9 +166,6 @@ public class QBRunner : MonoBehaviour
     /// <summary>The ball in his hand for the throw: the test ball during a test throw, else the game ball.</summary>
     Transform HeldBall => testBall != null ? testBall : (qb != null && qb.football != null ? qb.football.transform : null);
 
-    /// <summary>Left stick (or WASD) pushed - the test throw needs it held with X.</summary>
-    public bool StickHeld() => ReadStick().sqrMagnitude > 0.09f;
-
     /// <summary>
     /// Test throw (before the snap): he goes through the throw-on-the-run motion with a stand-in ball in his
     /// throwing hand (a copy of the game ball, held where the snap puts it), and a green dot flashes where the
@@ -207,11 +204,17 @@ public class QBRunner : MonoBehaviour
         testTarget = transform.position + (PlayController.Instance != null ? PlayController.Instance.Downfield : Vector3.forward) * (60f * 0.9144f * UnitsPerMeter)
                      + Vector3.up * (0.9f * body.height);
         runThrowStartForward = Vector3.zero;
+        // Same body setup as a live throw on the run: his running animator (standing still), not the pre-snap one
+        // with root motion, so his hips turn side-on and back and his upper body twists through the throw just as
+        // in a play. (He goes back to the pre-snap animator when the test ends.)
+        UseRunController(true);
+        if (animator != null) animator.SetBool("runningForward", false);
         if (!BeginRunningThrow(receiver != null ? receiver : gameObject, MarkTestRelease))
         {
             Destroy(copy);
             testBall = null;
             ballArm = -2;
+            UseRunController(false);
             return false;
         }
         Debug.Log($"Test throw: release offset {runThrowReleaseOffset} (arm-lengths: x out to his throwing side, y up, z toward the target).");
@@ -228,6 +231,12 @@ public class QBRunner : MonoBehaviour
             Destroy(testBall.gameObject);
             testBall = null;
             ballArm = -2; // (find the real ball's hand again after the snap)
+            PlayController play = PlayController.Instance;
+            if (play == null || !play.Snapped)
+            {
+                UseRunController(false);
+                transform.rotation = Quaternion.LookRotation(play != null ? play.Downfield : Vector3.forward, Vector3.up);
+            }
         }
     }
 
@@ -299,7 +308,7 @@ public class QBRunner : MonoBehaviour
         else
         {
             velocity = Vector3.MoveTowards(velocity, Vector3.zero, 3f * acceleration * dt);
-            if (usingRunController && velocity.magnitude < 0.08f * topSpeed)
+            if (usingRunController && velocity.magnitude < 0.08f * topSpeed && !runThrow)
             {
                 UseRunController(false);
             }
