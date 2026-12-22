@@ -50,7 +50,7 @@ public class QBRunner : MonoBehaviour
     [Tooltip("His running speed while he throws (fraction of the stick's speed).")]
     public float runThrowSpeedFactor = 0.8f;
     [Tooltip("When in the arm's swing the ball leaves his hand (fraction of Run Throw Release Seconds; 1 = at full extension).")]
-    public float runThrowReleaseFraction = 0.88f;
+    public float runThrowReleaseFraction = 0.96f;
     bool runThrow;
     bool runThrowReleased;
     float runThrowStart = -1f;
@@ -558,7 +558,9 @@ public class QBRunner : MonoBehaviour
         hands[4] = shoulder + up * (0.8f * L) + toward * (0.12f * L) + lateral * (0.05f * L);
         hints[4] = lateral * 0.7f + up * 0.5f + toward * 0.15f;
         // 5 - KF10 (release): the arm fully extended, up high and forward beside his head.
-        hands[5] = shoulder + (up * 0.75f + toward * 0.6f + lateral * 0.22f).normalized * reach;
+        // (On the throwing side of his head, about head height and a little forward of it - not out in front
+        // where the follow-through starts.)
+        hands[5] = shoulder + (up * 0.55f + lateral * 0.45f + toward * 0.5f).normalized * (0.97f * reach);
         hints[5] = lateral * 0.55f + up * 0.45f + toward * 0.2f;
         // 6 - KF11 (follow-through): forward and down across the front of his body.
         hands[6] = shoulder + (toward * 0.7f - up * 0.55f - lateral * 0.45f).normalized * (0.97f * reach);
