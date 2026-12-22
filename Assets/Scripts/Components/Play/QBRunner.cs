@@ -514,7 +514,9 @@ public class QBRunner : MonoBehaviour
         p.k[2] = Smooth(0.2f * r, 0.45f * r, p.t);
         p.k[3] = Smooth(0.45f * r, 0.65f * r, p.t);
         p.k[4] = Smooth(0.65f * r, 0.85f * r, p.t);
-        p.k[5] = Smooth(0.85f * r, r, p.t);
+        // (The arm reaches its release spot AT the release, not after it: it used to get there at the end of the
+        // release phase, after the ball had gone, so the ball left with the elbow still well bent.)
+        p.k[5] = Smooth(0.85f * r, Mathf.Max(0.9f * r, Mathf.Clamp01(runThrowReleaseFraction) * r), p.t);
         p.k[6] = Smooth(r, r + 0.6f * (p.end - r), p.t);
         p.coil = Smooth(0f, 0.45f * r, p.t);
         p.uncoil = Smooth(0.6f * r, r, p.t);
@@ -692,7 +694,9 @@ public class QBRunner : MonoBehaviour
         // 5 - KF10 (release): the arm fully extended, up high and forward beside his head.
         // (On the throwing side of his head, about head height and a little forward of it - not out in front
         // where the follow-through starts.)
-        hands[5] = shoulder + (up * 0.55f + lateral * 0.45f + toward * 0.5f).normalized * (0.97f * reach);
+        // (Almost straight - 0.995 of the reach - and a bit further forward than before, so the elbow is near
+        // straight as the ball leaves.)
+        hands[5] = shoulder + (up * 0.55f + lateral * 0.42f + toward * 0.62f).normalized * (0.995f * reach);
         hints[5] = lateral * 0.55f + up * 0.45f + toward * 0.2f;
         // 6 - KF11 (follow-through): forward and down across the front of his body.
         hands[6] = shoulder + (toward * 0.7f - up * 0.55f - lateral * 0.45f).normalized * (0.97f * reach);
