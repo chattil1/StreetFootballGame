@@ -545,16 +545,16 @@ public class QBRunner : MonoBehaviour
         // 2 - KF4-5: the ball arm out to the side and back - ball behind and outside the shoulder at shoulder
         // height; elbow out to the side.
         hands[2] = shoulder - toward * (0.45f * L) + lateral * (0.45f * L) + up * (0.1f * L);
-        hints[2] = lateral * 0.8f - up * 0.4f + toward * 0.1f;
+        hints[2] = lateral * 0.85f + up * 0.05f + toward * 0.05f;
         // 3 - KF6-7: elbow at shoulder height out to the side, forearm up, ball up behind his head.
-        hands[3] = shoulder - toward * (0.3f * L) + up * (0.5f * L) + lateral * (0.08f * L);
-        hints[3] = lateral * 0.9f - toward * 0.25f - up * 0.1f;
+        hands[3] = shoulder - toward * (0.3f * L) + up * (0.6f * L) + lateral * (0.12f * L);
+        hints[3] = lateral * 0.8f + up * 0.4f - toward * 0.2f;
         // 4 - KF8-9: the ball over his head on its way forward, elbow still out to the side.
         hands[4] = shoulder + up * (0.8f * L) + toward * (0.12f * L) + lateral * (0.05f * L);
-        hints[4] = lateral * 0.85f + toward * 0.15f;
+        hints[4] = lateral * 0.7f + up * 0.5f + toward * 0.15f;
         // 5 - KF10 (release): the arm fully extended, up high and forward beside his head.
-        hands[5] = shoulder + (up * 0.72f + toward * 0.62f + lateral * 0.22f).normalized * reach;
-        hints[5] = lateral * 0.7f + toward * 0.2f - up * 0.1f;
+        hands[5] = shoulder + (up * 0.78f + toward * 0.55f + lateral * 0.22f).normalized * (0.93f * reach);
+        hints[5] = lateral * 0.55f + up * 0.45f + toward * 0.2f;
         // 6 - KF11 (follow-through): forward and down across the front of his body.
         hands[6] = shoulder + (toward * 0.7f - up * 0.55f - lateral * 0.45f).normalized * (0.95f * reach);
         hints[6] = lateral * 0.5f - up * 0.5f + toward * 0.3f;
