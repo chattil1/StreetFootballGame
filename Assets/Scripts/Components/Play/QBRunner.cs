@@ -163,6 +163,7 @@ public class QBRunner : MonoBehaviour
 
     Transform testBall;
     Vector3 testTarget;
+    ProceduralBody.SavedPose testStartPose;
 
     /// <summary>The ball in his hand for the throw: the test ball during a test throw, else the game ball.</summary>
     Transform HeldBall => testBall != null ? testBall : (qb != null && qb.football != null ? qb.football.transform : null);
@@ -208,6 +209,9 @@ public class QBRunner : MonoBehaviour
         // Same body setup as a live throw on the run: his running animator (standing still), not the pre-snap one
         // with root motion, so his hips turn side-on and back and his upper body twists through the throw just as
         // in a play. (He goes back to the pre-snap animator when the test ends.)
+        // His stance pose is saved and put back exactly when the test ends, so his arms (twisted round for the
+        // throw, wrist rolled) don't stay twisted in the stance afterwards.
+        testStartPose = body.SavePose();
         UseRunController(true);
         if (animator != null) animator.SetBool("runningForward", false);
         if (!BeginRunningThrow(receiver != null ? receiver : gameObject, MarkTestRelease))
@@ -237,7 +241,9 @@ public class QBRunner : MonoBehaviour
             {
                 UseRunController(false);
                 transform.rotation = Quaternion.LookRotation(play != null ? play.Downfield : Vector3.forward, Vector3.up);
+                body.RestorePose(testStartPose);
             }
+            testStartPose = null;
         }
     }
 

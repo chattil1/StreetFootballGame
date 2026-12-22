@@ -181,6 +181,67 @@ public class ProceduralBody
         return -1;
     }
 
+    /// <summary>A saved pose: every bone under the hips (and the hips' height), plus the undo bookkeeping.</summary>
+    public class SavedPose
+    {
+        public Transform[] bones;
+        public Quaternion[] rotations;
+        public Vector3 hipsPosition;
+        public Dictionary<Transform, Quaternion> setRotation, beforeRotation;
+        public Vector3 hipsSet, hipsBefore;
+        public bool hipsTouched;
+    }
+
+    /// <summary>Saves his whole pose as it is now (to put back exactly later with RestorePose).</summary>
+    public SavedPose SavePose()
+    {
+        if (!Ready)
+        {
+            return null;
+        }
+        Transform[] bones = hips.GetComponentsInChildren<Transform>(true);
+        SavedPose pose = new SavedPose
+        {
+            bones = bones,
+            rotations = new Quaternion[bones.Length],
+            hipsPosition = hips.localPosition,
+            setRotation = new Dictionary<Transform, Quaternion>(setRotation),
+            beforeRotation = new Dictionary<Transform, Quaternion>(beforeRotation),
+            hipsSet = hipsSet,
+            hipsBefore = hipsBefore,
+            hipsTouched = hipsTouched,
+        };
+        for (int i = 0; i < bones.Length; i++)
+        {
+            pose.rotations[i] = bones[i].localRotation;
+        }
+        return pose;
+    }
+
+    /// <summary>Puts back a pose saved with SavePose, bones and bookkeeping, as if nothing happened in between.</summary>
+    public void RestorePose(SavedPose pose)
+    {
+        if (pose == null || hips == null)
+        {
+            return;
+        }
+        for (int i = 0; i < pose.bones.Length; i++)
+        {
+            if (pose.bones[i] != null)
+            {
+                pose.bones[i].localRotation = pose.rotations[i];
+            }
+        }
+        hips.localPosition = pose.hipsPosition;
+        setRotation.Clear();
+        foreach (KeyValuePair<Transform, Quaternion> pair in pose.setRotation) setRotation[pair.Key] = pair.Value;
+        beforeRotation.Clear();
+        foreach (KeyValuePair<Transform, Quaternion> pair in pose.beforeRotation) beforeRotation[pair.Key] = pair.Value;
+        hipsSet = pose.hipsSet;
+        hipsBefore = pose.hipsBefore;
+        hipsTouched = pose.hipsTouched;
+    }
+
     /// <summary>Applies a turn (world space) to a bone, once per frame per bone.</summary>
     public void Turn(Transform bone, Quaternion worldTurn)
     {
