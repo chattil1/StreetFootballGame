@@ -161,6 +161,7 @@ public class QBRunner : MonoBehaviour
     public float testReleaseMarkerSeconds = 1.5f;
 
     Transform testBall;
+    Vector3 testTarget;
 
     /// <summary>The ball in his hand for the throw: the test ball during a test throw, else the game ball.</summary>
     Transform HeldBall => testBall != null ? testBall : (qb != null && qb.football != null ? qb.football.transform : null);
@@ -175,22 +176,38 @@ public class QBRunner : MonoBehaviour
     /// </summary>
     public bool BeginTestThrow(GameObject receiver, Transform holdParent, Vector3 holdLocalPosition, Quaternion holdLocalRotation, Vector3 holdLocalScale)
     {
-        if (runThrow || receiver == null || holdParent == null || qb == null || qb.football == null || !body.Ready)
+        if (runThrow && testBall != null && Time.time - runThrowStart > runThrowReleaseSeconds + runThrowFollowSeconds + 0.5f)
         {
+            EndRunThrow(); // (a test throw that didn't finish for any reason doesn't block the next one)
+        }
+        if (runThrow || holdParent == null || qb == null || qb.football == null || !body.Ready)
+        {
+            Debug.Log($"Test throw not started: {(runThrow ? "a throw is still running" : holdParent == null ? "no ball hold spot" : !body.Ready ? "his bones aren't ready" : "no game ball to copy")}.");
             return false;
         }
-        GameObject copy = Instantiate(qb.football);
+        // The stand-in is copied while inactive and stripped of all its scripts and physics before it ever wakes
+        // up, so none of the game ball's own scripts run on it (they could take it for the real ball).
+        GameObject holder = new GameObject("Test Football Holder");
+        holder.SetActive(false);
+        GameObject copy = Instantiate(qb.football, holder.transform);
         copy.name = "Test Football";
-        foreach (Rigidbody r in copy.GetComponentsInChildren<Rigidbody>()) Destroy(r);
-        foreach (Collider c in copy.GetComponentsInChildren<Collider>()) Destroy(c);
-        foreach (MonoBehaviour m in copy.GetComponentsInChildren<MonoBehaviour>()) Destroy(m);
+        foreach (MonoBehaviour m in copy.GetComponentsInChildren<MonoBehaviour>(true)) DestroyImmediate(m);
+        foreach (Joint j in copy.GetComponentsInChildren<Joint>(true)) DestroyImmediate(j);
+        foreach (Rigidbody r in copy.GetComponentsInChildren<Rigidbody>(true)) DestroyImmediate(r);
+        foreach (Collider c in copy.GetComponentsInChildren<Collider>(true)) DestroyImmediate(c);
+        copy.SetActive(true);
         copy.transform.SetParent(holdParent, false);
+        Destroy(holder);
         copy.transform.localPosition = holdLocalPosition;
         copy.transform.localRotation = holdLocalRotation;
         copy.transform.localScale = holdLocalScale;
         testBall = copy.transform;
         ballArm = body.ArmOf(holdParent);
-        if (!BeginRunningThrow(receiver, MarkTestRelease))
+        // Test target: straight downfield at the goal posts, at his head height.
+        testTarget = transform.position + (PlayController.Instance != null ? PlayController.Instance.Downfield : Vector3.forward) * (60f * 0.9144f * UnitsPerMeter)
+                     + Vector3.up * (0.9f * body.height);
+        runThrowStartForward = Vector3.zero;
+        if (!BeginRunningThrow(receiver != null ? receiver : gameObject, MarkTestRelease))
         {
             Destroy(copy);
             testBall = null;
@@ -199,6 +216,19 @@ public class QBRunner : MonoBehaviour
         }
         Debug.Log($"Test throw: release offset {runThrowReleaseOffset} (arm-lengths: x out to his throwing side, y up, z toward the target).");
         return true;
+    }
+
+    void EndRunThrow()
+    {
+        runThrow = false;
+        runThrowArm = -1;
+        runThrowStartForward = Vector3.zero;
+        if (testBall != null)
+        {
+            Destroy(testBall.gameObject);
+            testBall = null;
+            ballArm = -2; // (find the real ball's hand again after the snap)
+        }
     }
 
     /// <summary>The test throw's "release": a green dot where the ball is, and the stand-in ball hidden.</summary>
@@ -476,6 +506,10 @@ public class QBRunner : MonoBehaviour
     /// aim point after it).</summary>
     Vector3 ThrowTargetPoint(ThrowPhases p)
     {
+        if (testBall != null)
+        {
+            return runThrowTargetPoint = testTarget;
+        }
         if (runThrowReleased)
         {
             Vector3 aimed = qb.GetThrowTarget();
@@ -706,15 +740,7 @@ public class QBRunner : MonoBehaviour
         }
         if (t >= p.end)
         {
-            runThrow = false;
-            runThrowArm = -1;
-            runThrowStartForward = Vector3.zero;
-            if (testBall != null)
-            {
-                Destroy(testBall.gameObject);
-                testBall = null;
-                ballArm = -2; // (find the real ball's hand again after the snap)
-            }
+            EndRunThrow();
         }
     }
 }
