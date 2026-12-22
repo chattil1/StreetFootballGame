@@ -144,6 +144,7 @@ public class QBRunner : MonoBehaviour
         }
         runThrow = true;
         runThrowReleased = false;
+        runThrowReleaseFrame = -1;
         runThrowStart = Time.time;
         runThrowStartForward = Vector3.ProjectOnPlane(transform.forward, Vector3.up).normalized;
         runThrowTargetPoint = receiver.transform.position;
@@ -491,6 +492,22 @@ public class QBRunner : MonoBehaviour
         p.t = Time.time - runThrowStart;
         p.release = Mathf.Max(0.1f, runThrowReleaseSeconds);
         p.end = p.release + Mathf.Max(0.1f, runThrowFollowSeconds);
+        // The release frame is posed at exactly the release moment, whatever the frame rate. Otherwise at a low
+        // frame rate (several hundredths of a second a frame) the frame that lets go of the ball lands anywhere
+        // from right on the release to well into the follow-through, so the release spot (and the test throw's
+        // green dot) jumped around from throw to throw. The frames after it carry on at the real time.
+        float releaseAt = Mathf.Clamp01(runThrowReleaseFraction) * p.release;
+        if (p.t >= releaseAt)
+        {
+            if (runThrowReleaseFrame < 0)
+            {
+                runThrowReleaseFrame = Time.frameCount;
+            }
+            if (Time.frameCount == runThrowReleaseFrame)
+            {
+                p.t = releaseAt;
+            }
+        }
         float r = p.release;
         p.k = new float[7];
         p.k[1] = Smooth(0f, 0.2f * r, p.t);
@@ -510,6 +527,7 @@ public class QBRunner : MonoBehaviour
 
     Vector3 runThrowStartForward;
     Vector3 runThrowTargetPoint;
+    int runThrowReleaseFrame = -1;
 
     /// <summary>Where the throw is going: the receiver's led catch point (estimated before the release, the real
     /// aim point after it).</summary>
@@ -720,7 +738,7 @@ public class QBRunner : MonoBehaviour
                 // (Set straight on the hand - after the arm is solved - not through Turn, which can undo a turn
                 // made earlier in the same frame by the run arms.)
                 body.hand[arm].rotation = Quaternion.AngleAxis(roll * turnIn, axis) * body.hand[arm].rotation;
-                if (!runThrowReleased && t + Time.deltaTime >= runThrowReleaseFraction * release)
+                if (!runThrowReleased && t >= runThrowReleaseFraction * release)
                 {
                     Vector3 now = heldBall.position - body.hand[arm].position;
                     Debug.Log($"Throw on the run, release: wrist rolled {roll:F0} deg; ball now {Vector3.Dot(now, -lateral) / L:F2} arm-lengths to the glove side of his hand (want > 0), {Vector3.Dot(now, toward) / L:F2} toward the target.");
