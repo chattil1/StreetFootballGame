@@ -49,6 +49,8 @@ public class QBRunner : MonoBehaviour
     public float runThrowFollowSeconds = 0.3f;
     [Tooltip("His running speed while he throws (fraction of the stick's speed).")]
     public float runThrowSpeedFactor = 0.8f;
+    [Tooltip("When in the arm's swing the ball leaves his hand (fraction of Run Throw Release Seconds; 1 = at full extension).")]
+    public float runThrowReleaseFraction = 0.88f;
     bool runThrow;
     bool runThrowReleased;
     float runThrowStart = -1f;
@@ -542,11 +544,12 @@ public class QBRunner : MonoBehaviour
         // side and only a little down.
         // (Laid out from his chest's facing, like KF1: at this point he's still turning, so "out to the side"
         // against the target could point back into his chest.)
-        hands[1] = shoulder + chestFront * (0.45f * L) - up * (0.15f * L) + chestRight * (side * 0.06f * L);
+        // (Far enough out in front and to the side that the ball clears his shoulder pad.)
+        hands[1] = shoulder + chestFront * (0.55f * L) - up * (0.18f * L) + chestRight * (side * 0.22f * L);
         hints[1] = chestRight * (side * 0.85f) - up * 0.45f;
         // 2 - KF4-5: the ball arm out to the side and back - ball behind and outside the shoulder at shoulder
         // height; elbow out to the side.
-        hands[2] = shoulder - toward * (0.45f * L) + lateral * (0.45f * L) + up * (0.1f * L);
+        hands[2] = shoulder - toward * (0.4f * L) + lateral * (0.6f * L) + up * (0.1f * L);
         hints[2] = lateral * 0.85f + up * 0.05f + toward * 0.05f;
         // 3 - KF6-7: elbow at shoulder height out to the side, forearm up, ball up behind his head.
         hands[3] = shoulder - toward * (0.3f * L) + up * (0.6f * L) + lateral * (0.12f * L);
@@ -589,7 +592,7 @@ public class QBRunner : MonoBehaviour
                 // (Set straight on the hand - after the arm is solved - not through Turn, which can undo a turn
                 // made earlier in the same frame by the run arms.)
                 body.hand[arm].rotation = Quaternion.AngleAxis(roll * turnIn, axis) * body.hand[arm].rotation;
-                if (!runThrowReleased && t + Time.deltaTime >= release)
+                if (!runThrowReleased && t + Time.deltaTime >= runThrowReleaseFraction * release)
                 {
                     Vector3 now = qb.football.transform.position - body.hand[arm].position;
                     Debug.Log($"Throw on the run, release: wrist rolled {roll:F0} deg; ball now {Vector3.Dot(now, -lateral) / L:F2} arm-lengths to the glove side of his hand (want > 0), {Vector3.Dot(now, toward) / L:F2} toward the target.");
@@ -608,7 +611,9 @@ public class QBRunner : MonoBehaviour
         Vector3 offElbow = Vector3.Lerp(toward * 0.7f - lateral * 0.5f - up * 0.2f, -lateral * 0.7f - up * 0.6f, pullIn);
         body.ReachArm(other, offHand, offElbow, weight);
 
-        if (!runThrowReleased && t >= release)
+        // The ball leaves as the arm comes up over the top and starts forward (KF9-10), a little before the arm
+        // reaches its full forward extension.
+        if (!runThrowReleased && t >= runThrowReleaseFraction * release)
         {
             runThrowReleased = true;
             ballArm = -1; // (the ball's gone: both arms run from now on)
