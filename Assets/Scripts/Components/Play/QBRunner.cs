@@ -536,7 +536,8 @@ public class QBRunner : MonoBehaviour
         Vector3 chestFront = chest;
         Vector3 chestRight = Vector3.Cross(Vector3.up, chest);
         hands[0] = shoulders + chestFront * (0.4f * L) - Vector3.up * (0.38f * L) + chestRight * (side * 0.06f * L);
-        hints[0] = -chestFront * 0.5f + chestRight * (side * 0.5f) - Vector3.up * 0.7f;
+        // elbow down by his side and a little out, as he carries it (KF1) - not back
+        hints[0] = -Vector3.up * 0.85f + chestRight * (side * 0.35f) - chestFront * 0.1f;
         // 1 - KF2-3: ball up at the front of his throwing shoulder, a little below it, both hands; elbow out to the
         // side and only a little down.
         hands[1] = shoulder + toward * (0.35f * L) - up * (0.08f * L) + lateral * (0.08f * L);
@@ -555,14 +556,19 @@ public class QBRunner : MonoBehaviour
         hands[5] = shoulder + (up * 0.72f + toward * 0.62f + lateral * 0.22f).normalized * reach;
         hints[5] = lateral * 0.7f + toward * 0.2f - up * 0.1f;
         // 6 - KF11 (follow-through): forward and down across the front of his body.
-        hands[6] = shoulders + toward * (0.6f * L) - up * (0.6f * L) - lateral * (0.3f * L);
+        hands[6] = shoulder + (toward * 0.7f - up * 0.55f - lateral * 0.45f).normalized * (0.95f * reach);
         hints[6] = lateral * 0.5f - up * 0.5f + toward * 0.3f;
         Vector3 hand = hands[0];
         Vector3 hint = hints[0];
         for (int k = 1; k < 7; k++)
         {
             if (p.k[k] <= 0f) break;
-            hand = Vector3.Lerp(hand, hands[k], p.k[k]);
+            // Round the shoulder (direction swung, distance blended), not in a straight line: so the arm stays
+            // long as it comes over into the release and down through the follow-through instead of folding up
+            // as the hand cuts the corner past his shoulder.
+            Vector3 from = hand - shoulder, to = hands[k] - shoulder;
+            float length = Mathf.Lerp(from.magnitude, to.magnitude, p.k[k]);
+            hand = shoulder + Vector3.Slerp(from.normalized, to.normalized, p.k[k]) * length;
             hint = Vector3.Slerp(hint.normalized, hints[k].normalized, p.k[k]);
         }
         body.ReachArm(arm, hand, hint, weight);
