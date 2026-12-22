@@ -476,7 +476,16 @@ public class QBRunner : MonoBehaviour
         // Torso: the body is already turned (RunThrowFacing); the shoulders turn a little further back while he
         // cocks (shoulders 90 degrees off the target, his body 70), lead the body round through the release and
         // carry past in the follow-through.
-        float chestYaw = Mathf.Lerp(Mathf.Lerp(Mathf.Lerp(0f, 90f * side, p.coil), -5f * side, p.uncoil), -40f * side, p.follow);
+        // (The shoulders start where they were - square to the way he was running - and turn from there. They
+        // used to start square to the TARGET, so on the first frames of a throw while running across the field
+        // his upper body snapped round up to 90 degrees and the arm, placed from his hips' facing, hung down at
+        // his side.)
+        if (runThrowStartForward.sqrMagnitude < 1e-4f)
+        {
+            runThrowStartForward = forward;
+        }
+        float startYaw = Vector3.SignedAngle(aim, runThrowStartForward, Vector3.up);
+        float chestYaw = Mathf.Lerp(Mathf.Lerp(Mathf.Lerp(startYaw, 90f * side, p.coil), -5f * side, p.uncoil), -40f * side, p.follow);
         Vector3 chest = Quaternion.AngleAxis(chestYaw, Vector3.up) * aim;
         float twist = Mathf.Clamp(Vector3.SignedAngle(forward, chest, Vector3.up), -100f, 100f);
         // Head on the target point (where the ball is going), turned and tipped from wherever the shoulders are.
@@ -506,7 +515,6 @@ public class QBRunner : MonoBehaviour
         float L = body.armLength;
         Vector3 shoulder = body.upperArm[arm].position, otherShoulder = body.upperArm[other].position;
         Vector3 shoulders = 0.5f * (shoulder + otherShoulder);
-        Vector3 forwardNow = body.Forward, rightNow = body.Right;
         float upperLen = Vector3.Distance(body.upperArm[arm].position, body.foreArm[arm].position);
         float foreLen = Vector3.Distance(body.foreArm[arm].position, body.hand[arm].position);
 
@@ -524,8 +532,11 @@ public class QBRunner : MonoBehaviour
         Vector3[] hands = new Vector3[7];
         Vector3[] hints = new Vector3[7];
         // 0 - KF1: the scramble carry, ball at his chest in both hands (no jump at the start).
-        hands[0] = shoulders + forwardNow * (0.4f * L) - Vector3.up * (0.38f * L) + rightNow * (side * 0.06f * L);
-        hints[0] = -forwardNow * 0.5f + rightNow * (side * 0.5f) - Vector3.up * 0.7f;
+        // (Placed from his shoulders' facing - the chest - not his hips'.)
+        Vector3 chestFront = chest;
+        Vector3 chestRight = Vector3.Cross(Vector3.up, chest);
+        hands[0] = shoulders + chestFront * (0.4f * L) - Vector3.up * (0.38f * L) + chestRight * (side * 0.06f * L);
+        hints[0] = -chestFront * 0.5f + chestRight * (side * 0.5f) - Vector3.up * 0.7f;
         // 1 - KF2-3: ball up at the front of his throwing shoulder, a little below it, both hands; elbow out to the
         // side and only a little down.
         hands[1] = shoulder + toward * (0.35f * L) - up * (0.08f * L) + lateral * (0.08f * L);
