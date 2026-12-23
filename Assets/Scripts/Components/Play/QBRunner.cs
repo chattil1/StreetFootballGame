@@ -146,6 +146,7 @@ public class QBRunner : MonoBehaviour
         runThrow = true;
         runThrowReleased = false;
         runThrowReleaseFrame = -1;
+        loggedCoil = false;
         runThrowStart = Time.time;
         runThrowStartForward = Vector3.ProjectOnPlane(transform.forward, Vector3.up).normalized;
         runThrowTargetPoint = receiver.transform.position;
@@ -166,6 +167,7 @@ public class QBRunner : MonoBehaviour
     Vector3 testTarget;
     ProceduralBody.SavedPose testStartPose;
     Transform[] throwBaseBones;
+    bool loggedCoil;
     Quaternion[] throwBaseRotations;
     int postTestChecks;
 
@@ -804,6 +806,21 @@ public class QBRunner : MonoBehaviour
         float headTurn = Mathf.Clamp(Vector3.SignedAngle(forward, aim, Vector3.up) - twist, -100f, 100f);
         // (One spine turn per frame: ProceduralBody.Turn undoes a bone's earlier turn in the same frame.)
         Quaternion spineTurn = Quaternion.AngleAxis(12f * p.follow * weight, aimRight) * Quaternion.AngleAxis(twist * weight, Vector3.up);
+        // The chest is turned to the wanted facing from where it ACTUALLY faces now (measured from his shoulders
+        // and spine), not from his hips' facing. The turn above assumed the upper body starts square and upright
+        // over the hips; it doesn't when it starts from the shotgun stance (spine bent over, and whatever turn the
+        // pre-snap animation has in it), so the coil came out short of side-on, leaning, and the hand spots - laid
+        // out from the wanted chest - landed in the wrong place on his body (elbow bent wrong, ball low by the hip).
+        Vector3 shoulderLine = body.upperArm[1].position - body.upperArm[0].position;
+        Vector3 chestUpNow = ((body.neck != null ? body.neck.position : body.upperArm[0].position + 0.5f * shoulderLine) - body.spine[0].position).normalized;
+        Vector3 chestNow = Vector3.Cross(shoulderLine, chestUpNow);
+        if (testBall != null && chestNow.sqrMagnitude > 1e-8f) // (test throw from the stance; a live throw starts from his run, upright)
+        {
+            Vector3 wantUp = Quaternion.AngleAxis(12f * p.follow, aimRight) * Vector3.up;
+            Vector3 wantFront = Vector3.ProjectOnPlane(chest, wantUp);
+            Quaternion fullTurn = Quaternion.LookRotation(wantFront, wantUp) * Quaternion.Inverse(Quaternion.LookRotation(chestNow.normalized, chestUpNow));
+            spineTurn = Quaternion.Slerp(Quaternion.identity, fullTurn, weight);
+        }
         float perBone = 1f / Mathf.Max(1, body.spine.Count);
         foreach (Transform bone in body.spine)
         {
@@ -834,6 +851,15 @@ public class QBRunner : MonoBehaviour
                 look = Quaternion.AngleAxis(pitch * weight, Vector3.Cross(Vector3.up, Quaternion.AngleAxis(headTurn, Vector3.up) * chest)) * look;
             }
             body.Turn(body.neck, look);
+        }
+        if (testBall != null && !loggedCoil && p.coil > 0.98f)
+        {
+            loggedCoil = true;
+            Vector3 line = body.upperArm[1].position - body.upperArm[0].position;
+            Vector3 chestAfter = Vector3.ProjectOnPlane(Vector3.Cross(line, Vector3.up), Vector3.up);
+            Vector3 faceNow = body.FaceForward();
+            Debug.Log($"Test throw coil: hips {Vector3.SignedAngle(aim, forward, Vector3.up):F0} deg from the target, chest {Vector3.SignedAngle(aim, chestAfter, Vector3.up):F0} (wanted {chestYaw:F0}), "
+                      + $"face {(faceNow == Vector3.zero ? "unknown" : Vector3.SignedAngle(aim, Vector3.ProjectOnPlane(faceNow, Vector3.up), Vector3.up).ToString("F0"))} (wanted 0).");
         }
         // His arms' run swing underneath (it shows again as the follow-through ends).
         float running = Mathf.Clamp01(velocity.magnitude / Mathf.Max(1e-3f, 0.3f * topSpeedMph * 0.44704f * UnitsPerMeter));
