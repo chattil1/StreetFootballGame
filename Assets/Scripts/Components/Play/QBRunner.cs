@@ -146,7 +146,7 @@ public class QBRunner : MonoBehaviour
         runThrow = true;
         runThrowReleased = false;
         runThrowReleaseFrame = -1;
-        loggedCoil = false;
+        loggedPhases = 0;
         runThrowStart = Time.time;
         runThrowStartForward = Vector3.ProjectOnPlane(transform.forward, Vector3.up).normalized;
         runThrowTargetPoint = receiver.transform.position;
@@ -167,7 +167,58 @@ public class QBRunner : MonoBehaviour
     Vector3 testTarget;
     ProceduralBody.SavedPose testStartPose;
     Transform[] throwBaseBones;
-    bool loggedCoil;
+    int loggedPhases;
+
+    /// <summary>
+    /// Test throw: one Console line at each key moment of the throw, measured from his bones, next to what the
+    /// reference throw does at that moment (angles in degrees from the target, + = turned toward his throwing
+    /// side; positions from his throwing shoulder in arm-lengths along the target: fwd = toward it, out = to his
+    /// throwing side, up).
+    /// </summary>
+    void LogThrowPhases(ThrowPhases p, Vector3 aim, Vector3 lateral, Vector3 hipsForward, int arm)
+    {
+        string[] names = { "start", "coil", "cock (ball behind head)", "over the top", "release", "follow-through" };
+        string[] reference =
+        {
+            "ball at the chest in both hands, square to where he was facing",
+            "hips ~70-90, chest ~90 (glove side at the target), face 0; ball by the back shoulder at chest height (fwd -0.1..0.1, out +0.2..0.4, up -0.3..0); elbow down and BEHIND him (fwd < 0)",
+            "hips ~45, chest ~60-80, face 0; ball behind the head at ear height (fwd -0.4..-0.2, out +0.2..0.4, up +0.4..0.6); elbow out to the side at shoulder height and back (fwd < 0, out ~+0.6, up ~0); elbow angle ~90",
+            "hips ~20, chest ~20, face 0; ball above the shoulder (up ~+0.7); elbow at or above shoulder height, out to the side",
+            "hips ~0, chest ~0, face 0; ball beside the head, a little forward (fwd +0.4..0.6, out +0.3..0.5, up +0.4..0.6); arm nearly straight (elbow angle > 155)",
+            "hips ~-15, chest ~-40; arm across and down to the glove-side hip",
+        };
+        bool[] at =
+        {
+            Time.time - runThrowStart < 0.02f || loggedPhases == 0,
+            p.coil > 0.98f,
+            p.k[3] > 0.98f,
+            p.k[4] > 0.98f,
+            runThrowReleaseFrame == Time.frameCount,
+            p.follow > 0.95f,
+        };
+        for (int i = 0; i < names.Length; i++)
+        {
+            if (!at[i] || (loggedPhases & (1 << i)) != 0)
+            {
+                continue;
+            }
+            loggedPhases |= 1 << i;
+            Vector3 up = Vector3.up;
+            Vector3 shoulder = body.upperArm[arm].position;
+            float L = Mathf.Max(1e-4f, body.armLength);
+            string Spot(Vector3 world)
+            {
+                Vector3 d = (world - shoulder) / L;
+                return $"(fwd {Vector3.Dot(d, aim):+0.00;-0.00}, out {Vector3.Dot(d, lateral):+0.00;-0.00}, up {Vector3.Dot(d, up):+0.00;-0.00})";
+            }
+            float Yaw(Vector3 v) => Vector3.SignedAngle(aim, Vector3.ProjectOnPlane(v, Vector3.up), Vector3.up) * (lateral == Vector3.zero ? 1f : Mathf.Sign(Vector3.Dot(Vector3.Cross(Vector3.up, aim), lateral)));
+            Vector3 chestNow = Vector3.Cross(body.upperArm[1].position - body.upperArm[0].position, Vector3.up);
+            Vector3 face = body.FaceForward();
+            float bend = Vector3.Angle(body.upperArm[arm].position - body.foreArm[arm].position, body.hand[arm].position - body.foreArm[arm].position);
+            Debug.Log($"Test throw [{names[i]}] t {Time.time - runThrowStart:F2}s: hips {Yaw(hipsForward):F0}, chest {Yaw(chestNow):F0}, face {(face == Vector3.zero ? "unknown" : Yaw(face).ToString("F0"))}; "
+                      + $"ball {Spot(HeldBall != null ? HeldBall.position : body.hand[arm].position)}, elbow {Spot(body.foreArm[arm].position)}, elbow angle {bend:F0} deg (180 = straight).\n   Reference: {reference[i]}.");
+        }
+    }
     Quaternion[] throwBaseRotations;
     int postTestChecks;
 
@@ -852,15 +903,6 @@ public class QBRunner : MonoBehaviour
             }
             body.Turn(body.neck, look);
         }
-        if (testBall != null && !loggedCoil && p.coil > 0.98f)
-        {
-            loggedCoil = true;
-            Vector3 line = body.upperArm[1].position - body.upperArm[0].position;
-            Vector3 chestAfter = Vector3.ProjectOnPlane(Vector3.Cross(line, Vector3.up), Vector3.up);
-            Vector3 faceNow = body.FaceForward();
-            Debug.Log($"Test throw coil: hips {Vector3.SignedAngle(aim, forward, Vector3.up):F0} deg from the target, chest {Vector3.SignedAngle(aim, chestAfter, Vector3.up):F0} (wanted {chestYaw:F0}), "
-                      + $"face {(faceNow == Vector3.zero ? "unknown" : Vector3.SignedAngle(aim, Vector3.ProjectOnPlane(faceNow, Vector3.up), Vector3.up).ToString("F0"))} (wanted 0).");
-        }
         // His arms' run swing underneath (it shows again as the follow-through ends).
         float running = Mathf.Clamp01(velocity.magnitude / Mathf.Max(1e-3f, 0.3f * topSpeedMph * 0.44704f * UnitsPerMeter));
         body.RunArms(running, 1f);
@@ -986,6 +1028,10 @@ public class QBRunner : MonoBehaviour
         body.ReachArm(other, offHand, offElbow, weight);
         body.KeepElbowHinge(other, weight);
 
+        if (testBall != null)
+        {
+            LogThrowPhases(p, aim, lateral, forward, arm);
+        }
         // The ball leaves as the arm comes up over the top and starts forward (KF9-10), a little before the arm
         // reaches its full forward extension.
         if (!runThrowReleased && t >= runThrowReleaseFraction * release)

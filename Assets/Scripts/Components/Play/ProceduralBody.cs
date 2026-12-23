@@ -212,63 +212,93 @@ public class ProceduralBody
             bindMeasured = false;
             return;
         }
+        // Bind (skinning) pose of every bone, from all his skinned meshes. A UMA mesh is skinned to the "Adjust"
+        // and twist bones, so the main bones (Hips, Head, LeftArm...) are usually NOT in any mesh's bone list -
+        // which is why this found nothing before ("face unknown") and the elbow and head fixes never ran. A bone
+        // missing from the lists gets its bind pose from a child that has one (an Adjust bone first: those
+        // never animate, so its offset from the parent now is its offset at bind).
+        Dictionary<Transform, Matrix4x4> bindWorld = new Dictionary<Transform, Matrix4x4>();
         foreach (SkinnedMeshRenderer smr in root.GetComponentsInChildren<SkinnedMeshRenderer>(true))
         {
-            if (smr.sharedMesh == null || smr.bones == null)
+            if (smr.sharedMesh == null || smr.bones == null || smr.sharedMesh.bindposes.Length != smr.bones.Length)
             {
                 continue;
             }
             Matrix4x4[] bindposes = smr.sharedMesh.bindposes;
-            Transform[] bones = smr.bones;
-            if (bindposes.Length != bones.Length)
+            for (int b = 0; b < smr.bones.Length; b++)
             {
-                continue;
+                if (smr.bones[b] != null && !bindWorld.ContainsKey(smr.bones[b])) bindWorld[smr.bones[b]] = bindposes[b].inverse;
             }
-            Dictionary<Transform, Matrix4x4> bindWorld = new Dictionary<Transform, Matrix4x4>();
-            for (int b = 0; b < bones.Length; b++)
+        }
+        bool Bind(Transform bone, out Quaternion rotation, out Vector3 position)
+        {
+            rotation = Quaternion.identity;
+            position = Vector3.zero;
+            if (bone == null)
             {
-                if (bones[b] != null && !bindWorld.ContainsKey(bones[b])) bindWorld[bones[b]] = bindposes[b].inverse;
+                return false;
             }
-            Vector3 P(Transform t) => bindWorld[t].MultiplyPoint3x4(Vector3.zero);
-            if (!bindWorld.ContainsKey(hips) || head == null || !bindWorld.ContainsKey(head))
+            if (bindWorld.TryGetValue(bone, out Matrix4x4 m))
             {
-                continue;
+                rotation = Quaternion.LookRotation(m.GetColumn(2), m.GetColumn(1));
+                position = m.MultiplyPoint3x4(Vector3.zero);
+                return true;
             }
-            Vector3 up = (P(head) - P(hips)).normalized;
-            // Forward from his shoulders: across from his left shoulder to his right, crossed with up. (Not from
-            // the feet: a foot's first child bone can be a UMA adjust bone sitting near the ankle, which gave a
-            // sideways "forward" - his face measured 90 degrees off, so the head looked away from the target and
-            // the elbows bent inward.) Left/right here are his own (found from his pose, not the bone names).
-            if (!bindWorld.ContainsKey(upperArm[0]) || !bindWorld.ContainsKey(upperArm[1]))
+            Transform pick = null;
+            foreach (Transform c in bone)
             {
-                continue;
+                if (bindWorld.ContainsKey(c) && c.name.Contains("Adjust")) { pick = c; break; }
             }
-            Vector3 forward = Vector3.Cross(P(upperArm[1]) - P(upperArm[0]), up);
-            forward = Vector3.ProjectOnPlane(forward, up);
-            if (forward.sqrMagnitude < 1e-10f)
+            if (pick == null)
             {
-                continue;
+                foreach (Transform c in bone)
+                {
+                    if (bindWorld.ContainsKey(c) && (c.name.Contains("Twist") || c.name.Contains("Roll"))) { pick = c; break; }
+                }
             }
-            forward.Normalize();
-            foreach (KeyValuePair<Transform, Matrix4x4> pair in bindWorld)
+            if (pick == null)
             {
-                Matrix4x4 m = pair.Value;
-                Quaternion rotation = Quaternion.LookRotation(m.GetColumn(2), m.GetColumn(1));
-                bindForwardLocal[pair.Key] = (Quaternion.Inverse(rotation) * forward).normalized;
+                return false;
             }
-            // Check against how he stands now: his hips should face roughly his forward (from his toes). If they
-            // face backwards the mesh space is mirrored - flip it all.
-            Vector3 hipsFace = Vector3.ProjectOnPlane(hips.rotation * bindForwardLocal[hips], Vector3.up);
-            if (Vector3.Dot(hipsFace, Forward) < 0f)
-            {
-                List<Transform> keys = new List<Transform>(bindForwardLocal.Keys);
-                foreach (Transform k in keys) bindForwardLocal[k] = -bindForwardLocal[k];
-                hipsFace = -hipsFace;
-            }
-            Vector3 headFace = Vector3.ProjectOnPlane(head.rotation * bindForwardLocal[head], Vector3.up);
-            Debug.Log($"{root.name}: bind pose measured - hips face {Vector3.Angle(hipsFace, Forward):F0} deg and head faces {Vector3.SignedAngle(Forward, headFace, Vector3.up):F0} deg off his forward right now.");
+            Matrix4x4 cm = bindWorld[pick];
+            Quaternion childRotation = Quaternion.LookRotation(cm.GetColumn(2), cm.GetColumn(1));
+            rotation = childRotation * Quaternion.Inverse(pick.localRotation);
+            position = cm.MultiplyPoint3x4(Vector3.zero); // (near enough: an Adjust bone sits on its parent)
+            return true;
+        }
+        if (!Bind(hips, out _, out Vector3 hipsAt) || !Bind(head, out _, out Vector3 headAt)
+            || !Bind(upperArm[0], out _, out Vector3 leftShoulder) || !Bind(upperArm[1], out _, out Vector3 rightShoulder))
+        {
+            Debug.Log($"{root.name}: couldn't measure the bind pose (skinned bones: {bindWorld.Count}; hips {Bind(hips, out _, out _)}, head {Bind(head, out _, out _)}, arms {Bind(upperArm[0], out _, out _)}/{Bind(upperArm[1], out _, out _)}) - elbow hinge and face direction from the bind pose are off.");
             return;
         }
+        Vector3 up = (headAt - hipsAt).normalized;
+        // Forward from his shoulders: across from his left shoulder to his right, crossed with up.
+        Vector3 forward = Vector3.ProjectOnPlane(Vector3.Cross(rightShoulder - leftShoulder, up), up);
+        if (forward.sqrMagnitude < 1e-10f)
+        {
+            return;
+        }
+        forward.Normalize();
+        List<Transform> wanted = new List<Transform> { hips, head, neck };
+        wanted.AddRange(spine);
+        for (int i = 0; i < 2; i++) { wanted.Add(upperArm[i]); wanted.Add(foreArm[i]); wanted.Add(hand[i]); }
+        foreach (Transform bone in wanted)
+        {
+            if (bone != null && Bind(bone, out Quaternion rotation, out _))
+            {
+                bindForwardLocal[bone] = (Quaternion.Inverse(rotation) * forward).normalized;
+            }
+        }
+        // Check against how he stands now: his hips should face roughly his forward (from his toes). If they
+        // face backwards the mesh space is mirrored - flip it all.
+        if (bindForwardLocal.ContainsKey(hips) && Vector3.Dot(hips.rotation * bindForwardLocal[hips], Forward) < 0f)
+        {
+            List<Transform> keys = new List<Transform>(bindForwardLocal.Keys);
+            foreach (Transform k in keys) bindForwardLocal[k] = -bindForwardLocal[k];
+        }
+        Vector3 hipsFace = bindForwardLocal.ContainsKey(hips) ? Vector3.ProjectOnPlane(hips.rotation * bindForwardLocal[hips], Vector3.up) : Vector3.zero;
+        Debug.Log($"{root.name}: bind pose measured ({bindWorld.Count} skinned bones) - hips face {Vector3.Angle(hipsFace, Forward):F0} deg off his forward now; elbow hinges known {bindForwardLocal.ContainsKey(upperArm[0])}/{bindForwardLocal.ContainsKey(upperArm[1])}.");
     }
 
     /// <summary>
@@ -330,9 +360,43 @@ public class ProceduralBody
     /// <summary>The way his face points now (from the bind pose's body-forward in the head's frame), or zero.</summary>
     public Vector3 FaceForward()
     {
+        if (head == null)
+        {
+            return Vector3.zero;
+        }
+        // From his eyes when he has eye bones (the surest sign of where a face points): out from the middle of
+        // the head through between the eyes, square to the line across them.
+        if (!eyesSearched)
+        {
+            eyesSearched = true;
+            foreach (Transform t in head.GetComponentsInChildren<Transform>(true))
+            {
+                string n = t.name.ToLowerInvariant();
+                if (!n.Contains("eye") || n.Contains("lid") || n.Contains("brow") || n.Contains("adjust")) continue;
+                if (n.Contains("left") && leftEye == null) leftEye = t;
+                else if (n.Contains("right") && rightEye == null) rightEye = t;
+            }
+        }
+        if (leftEye != null && rightEye != null)
+        {
+            Vector3 across = rightEye.position - leftEye.position;
+            Vector3 headUp = neck != null ? (head.position - neck.position) : Vector3.up;
+            Vector3 face = Vector3.ProjectOnPlane(0.5f * (leftEye.position + rightEye.position) - head.position, across);
+            if (face.sqrMagnitude > 1e-10f)
+            {
+                // (The eyes' line crossed with the head's up gives the facing even if the eyes sit level with the
+                // head bone; it's signed by which side of the head they are on.)
+                Vector3 square = Vector3.Cross(across, headUp).normalized;
+                return Vector3.Dot(square, face) >= 0f ? square : -square;
+            }
+            return Vector3.Cross(across, headUp).normalized;
+        }
         Vector3 local = BindForwardLocal(head);
-        return local == Vector3.zero || head == null ? Vector3.zero : (head.rotation * local).normalized;
+        return local == Vector3.zero ? Vector3.zero : (head.rotation * local).normalized;
     }
+
+    Transform leftEye, rightEye;
+    bool eyesSearched;
 
     /// <summary>A saved pose: every bone under the hips (and the hips' height), plus the undo bookkeeping.</summary>
     public class SavedPose
