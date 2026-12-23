@@ -212,15 +212,6 @@ public class ProceduralBody
             bindMeasured = false;
             return;
         }
-        Transform[] toes = new Transform[2];
-        for (int i = 0; i < 2; i++)
-        {
-            if (animator != null && animator.isHuman && animator.avatar != null)
-            {
-                Transform t = animator.GetBoneTransform(i == 0 ? HumanBodyBones.LeftToes : HumanBodyBones.RightToes);
-                if (t != null && (t == foot[0] || t.IsChildOf(foot[0]) || t.IsChildOf(foot[1]))) toes[i] = t;
-            }
-        }
         foreach (SkinnedMeshRenderer smr in root.GetComponentsInChildren<SkinnedMeshRenderer>(true))
         {
             if (smr.sharedMesh == null || smr.bones == null)
@@ -244,22 +235,15 @@ public class ProceduralBody
                 continue;
             }
             Vector3 up = (P(head) - P(hips)).normalized;
-            Vector3 forward = Vector3.zero;
-            for (int i = 0; i < 2; i++)
+            // Forward from his shoulders: across from his left shoulder to his right, crossed with up. (Not from
+            // the feet: a foot's first child bone can be a UMA adjust bone sitting near the ankle, which gave a
+            // sideways "forward" - his face measured 90 degrees off, so the head looked away from the target and
+            // the elbows bent inward.) Left/right here are his own (found from his pose, not the bone names).
+            if (!bindWorld.ContainsKey(upperArm[0]) || !bindWorld.ContainsKey(upperArm[1]))
             {
-                Transform toe = toes[i];
-                if (toe == null)
-                {
-                    foreach (Transform c in foot[i].GetComponentsInChildren<Transform>(true))
-                    {
-                        if (c != foot[i] && bindWorld.ContainsKey(c)) { toe = c; break; }
-                    }
-                }
-                if (toe != null && bindWorld.ContainsKey(toe) && bindWorld.ContainsKey(foot[i]))
-                {
-                    forward += P(toe) - P(foot[i]);
-                }
+                continue;
             }
+            Vector3 forward = Vector3.Cross(P(upperArm[1]) - P(upperArm[0]), up);
             forward = Vector3.ProjectOnPlane(forward, up);
             if (forward.sqrMagnitude < 1e-10f)
             {
@@ -272,6 +256,17 @@ public class ProceduralBody
                 Quaternion rotation = Quaternion.LookRotation(m.GetColumn(2), m.GetColumn(1));
                 bindForwardLocal[pair.Key] = (Quaternion.Inverse(rotation) * forward).normalized;
             }
+            // Check against how he stands now: his hips should face roughly his forward (from his toes). If they
+            // face backwards the mesh space is mirrored - flip it all.
+            Vector3 hipsFace = Vector3.ProjectOnPlane(hips.rotation * bindForwardLocal[hips], Vector3.up);
+            if (Vector3.Dot(hipsFace, Forward) < 0f)
+            {
+                List<Transform> keys = new List<Transform>(bindForwardLocal.Keys);
+                foreach (Transform k in keys) bindForwardLocal[k] = -bindForwardLocal[k];
+                hipsFace = -hipsFace;
+            }
+            Vector3 headFace = Vector3.ProjectOnPlane(head.rotation * bindForwardLocal[head], Vector3.up);
+            Debug.Log($"{root.name}: bind pose measured - hips face {Vector3.Angle(hipsFace, Forward):F0} deg and head faces {Vector3.SignedAngle(Forward, headFace, Vector3.up):F0} deg off his forward right now.");
             return;
         }
     }
@@ -297,9 +292,12 @@ public class ProceduralBody
         Vector3 wrist = wristBone.position;
         Vector3 axis = (lower.position - upper.position).normalized;
         Vector3 wantBend = Vector3.ProjectOnPlane(wrist - lower.position, axis);
-        if (wantBend.magnitude < 0.12f * Vector3.Distance(lower.position, wrist))
+        // (Eased out as the arm straightens - the bend direction gets unreliable - rather than switched off at a
+        // threshold, which snapped the arm's twist from one frame to the next.)
+        weight *= Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.03f, 0.2f, wantBend.magnitude / Mathf.Max(1e-4f, Vector3.Distance(lower.position, wrist))));
+        if (weight < 0.001f)
         {
-            return; // (nearly straight: any twist will do)
+            return;
         }
         Vector3 hasBend = Vector3.ProjectOnPlane(upper.rotation * hingeLocal, axis);
         if (hasBend.sqrMagnitude < 1e-8f)
