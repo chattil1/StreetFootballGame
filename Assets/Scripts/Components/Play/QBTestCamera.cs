@@ -1,7 +1,8 @@
 using UnityEngine;
 
 /// <summary>
-/// "Test Camera": a close-up camera on the QB for recording his animations (e.g. the throw on the run).
+/// "Test Camera": a close-up camera on a player for recording his animations (the QB's throw on the run on Display 2,
+/// WRX's catch on Display 3).
 ///
 /// It's a child of the QB placed 2 of his local units behind him and 2 up (in his scale: at scale 35 that's about
 /// 2 m), but it never turns with him: it always looks straight downfield (world +Z) and stays behind him in the
@@ -19,20 +20,29 @@ public class QBTestCamera : MonoBehaviour
     [Tooltip("Show the test camera in the main Game view (Display 1) instead of Display 2. T toggles it in Play mode.")]
     public bool showInMainView = false;
     public float fieldOfView = 50f;
+    [Tooltip("Display it renders to (1-based, as in the Game view's Display dropdown).")]
+    public int display = 2;
+    [Tooltip("Key that toggles this camera into the main Game view (T for the QB's, U for WRX's).")]
+    public UnityEngine.InputSystem.Key toggleKey = UnityEngine.InputSystem.Key.T;
 
     Camera cam;
     Transform qb;
 
-    public static QBTestCamera Attach(Transform qb)
+    public static QBTestCamera Attach(Transform qb, int display = 2, UnityEngine.InputSystem.Key toggleKey = UnityEngine.InputSystem.Key.T)
     {
         Transform existing = qb.Find("Test Camera");
         GameObject go = existing != null ? existing.gameObject : new GameObject("Test Camera");
+        bool wasActive = go.activeSelf;
+        go.SetActive(false); // (so Awake sees the display set below)
         go.transform.SetParent(qb, false);
         QBTestCamera test = go.GetComponent<QBTestCamera>();
         if (test == null)
         {
             test = go.AddComponent<QBTestCamera>();
         }
+        test.display = display;
+        test.toggleKey = toggleKey;
+        go.SetActive(true);
         return test;
     }
 
@@ -54,7 +64,7 @@ public class QBTestCamera : MonoBehaviour
 
     void Apply()
     {
-        cam.targetDisplay = showInMainView ? 0 : 1;
+        cam.targetDisplay = showInMainView ? 0 : Mathf.Clamp(display - 1, 0, 7);
         cam.enabled = true;
     }
 
@@ -65,7 +75,7 @@ public class QBTestCamera : MonoBehaviour
             return;
         }
         UnityEngine.InputSystem.Keyboard keyboard = UnityEngine.InputSystem.Keyboard.current;
-        if (keyboard != null && keyboard.tKey.wasPressedThisFrame)
+        if (keyboard != null && toggleKey != UnityEngine.InputSystem.Key.None && keyboard[toggleKey].wasPressedThisFrame)
         {
             showInMainView = !showInMainView;
         }

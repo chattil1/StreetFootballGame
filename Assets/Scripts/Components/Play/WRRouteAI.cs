@@ -30,6 +30,7 @@ public class WRRouteAI : MonoBehaviour
     bool stopped;
     bool thrownToMe;
     Vector2 frozenStick;
+    bool testingCatch;
 
     void Awake()
     {
@@ -74,7 +75,14 @@ public class WRRouteAI : MonoBehaviour
         PlayController play = PlayController.Instance;
         if (play == null || !play.Snapped)
         {
-            Set(Vector2.zero, false, false);
+            // Before the snap: WRX can be tested catching (Y + left stick), standing in his spot.
+            Vector2 test = play != null && wr == play.wrX ? PlayController.TestCatchStick() : Vector2.zero;
+            if (test != Vector2.zero && !testingCatch)
+            {
+                Debug.Log("Test catch: WRX reaching with the catch code (Y + left stick).");
+            }
+            testingCatch = test != Vector2.zero;
+            Set(test, false, testingCatch);
             return;
         }
         if (wr.caughtFootball != null)

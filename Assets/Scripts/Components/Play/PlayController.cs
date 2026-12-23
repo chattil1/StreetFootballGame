@@ -322,6 +322,37 @@ public class PlayController : MonoBehaviour
 
     /// <summary>A throw button was pressed: stop the QB's run and turn him to the receiver.</summary>
     /// <summary>
+    /// Test catch before the snap: Y held with the left stick pushed. WRX reaches with the WR catch code (the left
+    /// arm aimed by the stick, within its rotation limits) just as he does for a pass - standing in his spot, not
+    /// running. Returns the stick to feed him (zero when not testing).
+    /// </summary>
+    public static Vector2 TestCatchStick()
+    {
+        PlayController play = Instance;
+        if (play == null || play.state != State.PreSnap || GameObject.Find("Playbook_Canvas") != null)
+        {
+            return Vector2.zero;
+        }
+        bool y = false;
+        Vector2 stick = Vector2.zero;
+        foreach (UnityEngine.InputSystem.Gamepad pad in UnityEngine.InputSystem.Gamepad.all)
+        {
+            y |= pad.buttonNorth.isPressed;
+            Vector2 s = pad.leftStick.ReadValue();
+            if (s.sqrMagnitude > stick.sqrMagnitude) stick = s;
+        }
+        UnityEngine.InputSystem.Keyboard keyboard = UnityEngine.InputSystem.Keyboard.current;
+        if (keyboard != null)
+        {
+            y |= keyboard.yKey.isPressed;
+            Vector2 k = new Vector2((keyboard.dKey.isPressed ? 1f : 0f) - (keyboard.aKey.isPressed ? 1f : 0f),
+                                    (keyboard.wKey.isPressed ? 1f : 0f) - (keyboard.sKey.isPressed ? 1f : 0f));
+            if (k.sqrMagnitude > stick.sqrMagnitude) stick = k;
+        }
+        return y && stick.sqrMagnitude > 0.04f ? stick : Vector2.zero;
+    }
+
+    /// <summary>
     /// Test throw before the snap (X or B, play chosen, ball not yet snapped): the QB goes through the throw-on-the-run motion
     /// with a stand-in ball in his throwing hand and a green dot flashes at the release. False if not a test throw.
     /// </summary>
@@ -766,6 +797,10 @@ public class PlayController : MonoBehaviour
         }
         wr.aiControlled = true;
         wr.aiStick = Vector2.zero;
+        if (wr == wrX)
+        {
+            QBTestCamera.Attach(wr.transform, 3, UnityEngine.InputSystem.Key.U); // close-up on WRX (Display 3; U shows it in the main view)
+        }
         wr.aiCutAccelerationMultiplier = 8f; // sharp cuts (plant and go)
         wr.aiCutSpeedKeep = 0.6f;
         wr.SetRouteSegments(new List<RouteSegment>()); // (the old moving-route hack: not used here)
