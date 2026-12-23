@@ -165,6 +165,7 @@ public class QBRunner : MonoBehaviour
     Transform testBall;
     Vector3 testTarget;
     ProceduralBody.SavedPose testStartPose;
+    int postTestChecks;
 
     /// <summary>The ball in his hand for the throw: the test ball during a test throw, else the game ball.</summary>
     Transform HeldBall => testBall != null ? testBall : (qb != null && qb.football != null ? qb.football.transform : null);
@@ -240,9 +241,15 @@ public class QBRunner : MonoBehaviour
             PlayController play = PlayController.Instance;
             if (play == null || !play.Snapped)
             {
-                UseRunController(false);
+                // Pose first, THEN swap back: swapping the controller rebinds the Animator, and a rebind takes the
+                // bones' pose at that moment as the default for anything its animation doesn't drive. Swapped back
+                // at the end of the follow-through, his right arm (not driven by the QB idle) was stuck in the
+                // follow-through pose - arm out to the side, palm open - while the left arm (driven) came back.
                 transform.rotation = Quaternion.LookRotation(play != null ? play.Downfield : Vector3.forward, Vector3.up);
                 body.RestorePose(testStartPose);
+                UseRunController(false);
+                body.RestorePose(testStartPose);
+                postTestChecks = 3;
             }
             testStartPose = null;
         }
@@ -493,6 +500,16 @@ public class QBRunner : MonoBehaviour
                 float side = ProceduralBody.Side(i);
                 body.ReachArm(i, hands + right * (side * 0.06f * body.height), -forward * 0.3f + right * (side * 0.8f) - Vector3.up * 0.5f, underCenter);
             }
+        }
+        if (postTestChecks > 0 && !runThrow)
+        {
+            // (Diagnostic for the first frames after a test throw: is the stance pose being applied to both arms?)
+            postTestChecks--;
+            Vector3 stanceHands = transform.position + body.Forward * (0.28f * body.height) + Vector3.up * (0.6f * body.height);
+            AnimatorStateInfo state = animator != null ? animator.GetCurrentAnimatorStateInfo(0) : default;
+            Debug.Log($"After test throw: stance {(underCenter > 0.001f && !Throwing ? "on" : "OFF")} (thrown {qb.thrown}, animator throwing {Throwing}, runController {usingRunController}); "
+                      + $"hands from stance spot L {Vector3.Distance(body.hand[0].position, stanceHands) / body.height:F2} R {Vector3.Distance(body.hand[1].position, stanceHands) / body.height:F2} heights; "
+                      + $"facing off downfield {Vector3.Angle(body.Forward, play.Downfield):F0} deg; state QBIdle {(animator != null && state.IsName("QBIdle"))}");
         }
         if (runThrow)
         {
