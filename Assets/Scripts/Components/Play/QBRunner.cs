@@ -165,6 +165,8 @@ public class QBRunner : MonoBehaviour
     Transform testBall;
     Vector3 testTarget;
     ProceduralBody.SavedPose testStartPose;
+    Transform[] throwBaseBones;
+    Quaternion[] throwBaseRotations;
     int postTestChecks;
 
     /// <summary>The ball in his hand for the throw: the test ball during a test throw, else the game ball.</summary>
@@ -267,6 +269,8 @@ public class QBRunner : MonoBehaviour
         runThrow = false;
         runThrowArm = -1;
         runThrowStartForward = Vector3.zero;
+        throwBaseBones = null;
+        throwBaseRotations = null;
         if (testBall != null)
         {
             Destroy(testBall.gameObject);
@@ -739,6 +743,36 @@ public class QBRunner : MonoBehaviour
         {
             runThrowArm = ballArm >= 0 ? ballArm : 1; // (kept for the whole throw: ballArm is cleared at the release)
         }
+        // Test throw: every frame his upper body starts from the same pose (the one it had on the throw's first
+        // frame) before the throw is laid on it. Bones his animation doesn't drive keep whatever they were left
+        // with, and the arm solver keeps a bone's existing twist, so without this the twist from frame to frame
+        // (and from the last throw or stance) carried into the throw - the hand coming out on the wrong side of
+        // the ball and the glove arm turned the wrong way, differently depending on what came before.
+        if (testBall != null)
+        {
+            if (throwBaseBones == null)
+            {
+                List<Transform> bones = new List<Transform>(body.spine);
+                if (body.neck != null) bones.Add(body.neck);
+                if (body.head != null) bones.Add(body.head);
+                for (int i = 0; i < 2; i++)
+                {
+                    Transform shoulderBone = body.upperArm[i].parent != null ? body.upperArm[i].parent : body.upperArm[i];
+                    bones.AddRange(shoulderBone.GetComponentsInChildren<Transform>(true));
+                }
+                bones.RemoveAll(b => b == null || (testBall != null && b.IsChildOf(testBall)));
+                throwBaseBones = bones.ToArray();
+                throwBaseRotations = new Quaternion[throwBaseBones.Length];
+                for (int i = 0; i < throwBaseBones.Length; i++) throwBaseRotations[i] = throwBaseBones[i].localRotation;
+            }
+            else
+            {
+                for (int i = 0; i < throwBaseBones.Length; i++)
+                {
+                    if (throwBaseBones[i] != null) throwBaseBones[i].localRotation = throwBaseRotations[i];
+                }
+            }
+        }
         int arm = runThrowArm;
         int other = 1 - arm;
         float side = ProceduralBody.Side(arm);
@@ -871,13 +905,19 @@ public class QBRunner : MonoBehaviour
 
         // Wrist: from the cocked arm through the release his hand turns so it's behind and on the outside of the
         // ball (the ball on the glove side of his palm, facing the target) - turning the hand about the forearm.
-        float turnIn = Mathf.Max(p.k[4], p.k[5]) * (1f - p.follow) * weight;
+        // (Through the whole throw, not just the release: from the start the ball sits in front of his palm on
+        // the glove side - inside his hand, as he carries it - turning to in front of the palm toward the target
+        // by the release. Before, the hand was left as the animation and arm solver had it until the arm came
+        // over the top, so for the first part of the throw the hand could be on the wrong side of the ball.)
+        float turnIn = (1f - p.follow) * weight;
         Transform heldBall = HeldBall;
         if (turnIn > 0f && body.hand[arm] != null && heldBall != null && heldBall.parent != null)
         {
             Vector3 axis = (body.hand[arm].position - body.foreArm[arm].position).normalized;
             Vector3 ballSide = Vector3.ProjectOnPlane(heldBall.position - body.hand[arm].position, axis);
-            Vector3 wantSide = Vector3.ProjectOnPlane(-lateral * 0.8f + toward * 0.6f, axis);
+            Vector3 early = -chestRight * (side * 0.8f) + chestFront * 0.6f;
+            Vector3 atRelease = -lateral * 0.8f + toward * 0.6f;
+            Vector3 wantSide = Vector3.ProjectOnPlane(Vector3.Slerp(early, atRelease, Mathf.Max(p.k[2], p.k[3])), axis);
             if (ballSide.sqrMagnitude > 1e-8f && wantSide.sqrMagnitude > 1e-8f)
             {
                 float roll = Vector3.SignedAngle(ballSide, wantSide, axis);
