@@ -809,7 +809,22 @@ public class QBRunner : MonoBehaviour
         {
             body.Turn(bone, Quaternion.Slerp(Quaternion.identity, spineTurn, perBone));
         }
-        if (body.neck != null)
+        Vector3 face = body.FaceForward();
+        if (body.neck != null && body.head != null && face != Vector3.zero)
+        {
+            // Head on the target point, measured from where his face actually points now (after the spine has
+            // turned), not assumed to start square to his chest: a head left turned by the stance or animation
+            // used to stay that much off the target.
+            Vector3 toTarget = targetPoint - body.head.position;
+            Vector3 flat = Vector3.ProjectOnPlane(toTarget, Vector3.up);
+            if (flat.sqrMagnitude > 1e-6f)
+            {
+                float elevation = Mathf.Clamp(Mathf.Atan2(toTarget.y, flat.magnitude) * Mathf.Rad2Deg, -25f, 25f);
+                Vector3 want = Quaternion.AngleAxis(-elevation, Vector3.Cross(Vector3.up, flat.normalized)) * flat.normalized;
+                body.Turn(body.neck, Quaternion.Slerp(Quaternion.identity, Quaternion.FromToRotation(face, want), weight));
+            }
+        }
+        else if (body.neck != null)
         {
             Quaternion look = Quaternion.AngleAxis(headTurn * weight, Vector3.up);
             if (body.head != null)
@@ -902,6 +917,7 @@ public class QBRunner : MonoBehaviour
             hint = Vector3.Slerp(hint.normalized, hints[k].normalized, p.k[k]);
         }
         body.ReachArm(arm, hand, hint, weight);
+        body.KeepElbowHinge(arm, weight);
 
         // Wrist: from the cocked arm through the release his hand turns so it's behind and on the outside of the
         // ball (the ball on the glove side of his palm, facing the target) - turning the hand about the forearm.
@@ -942,6 +958,7 @@ public class QBRunner : MonoBehaviour
         Vector3 offHand = Vector3.Lerp(Vector3.Lerp(onBall, across, p.offBall), tucked, pullIn);
         Vector3 offElbow = Vector3.Lerp(toward * 0.7f - lateral * 0.5f - up * 0.2f, -lateral * 0.7f - up * 0.6f, pullIn);
         body.ReachArm(other, offHand, offElbow, weight);
+        body.KeepElbowHinge(other, weight);
 
         // The ball leaves as the arm comes up over the top and starts forward (KF9-10), a little before the arm
         // reaches its full forward extension.

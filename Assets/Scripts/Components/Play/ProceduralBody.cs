@@ -181,6 +181,161 @@ public class ProceduralBody
         return -1;
     }
 
+    // Bone axes measured from the character's bind pose (the mesh's skinning pose): the direction his body faces
+    // (chest/toes forward), in each bone's own frame. Used for anatomy that animation-independent code needs: which
+    // way an elbow bends (toward the front of the body in the bind pose) and which way his face points.
+    readonly Dictionary<Transform, Vector3> bindForwardLocal = new Dictionary<Transform, Vector3>();
+    Transform bindFor;
+    bool bindMeasured;
+
+    /// <summary>Body-forward at the bind pose, in the bone's own frame (zero if it can't be measured).</summary>
+    public Vector3 BindForwardLocal(Transform bone)
+    {
+        if (bone == null)
+        {
+            return Vector3.zero;
+        }
+        if (!bindMeasured || bindFor != hips)
+        {
+            MeasureBindPose();
+        }
+        return bindForwardLocal.TryGetValue(bone, out Vector3 v) ? v : Vector3.zero;
+    }
+
+    void MeasureBindPose()
+    {
+        bindMeasured = true;
+        bindFor = hips;
+        bindForwardLocal.Clear();
+        if (!Ready)
+        {
+            bindMeasured = false;
+            return;
+        }
+        Transform[] toes = new Transform[2];
+        for (int i = 0; i < 2; i++)
+        {
+            if (animator != null && animator.isHuman && animator.avatar != null)
+            {
+                Transform t = animator.GetBoneTransform(i == 0 ? HumanBodyBones.LeftToes : HumanBodyBones.RightToes);
+                if (t != null && (t == foot[0] || t.IsChildOf(foot[0]) || t.IsChildOf(foot[1]))) toes[i] = t;
+            }
+        }
+        foreach (SkinnedMeshRenderer smr in root.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+        {
+            if (smr.sharedMesh == null || smr.bones == null)
+            {
+                continue;
+            }
+            Matrix4x4[] bindposes = smr.sharedMesh.bindposes;
+            Transform[] bones = smr.bones;
+            if (bindposes.Length != bones.Length)
+            {
+                continue;
+            }
+            Dictionary<Transform, Matrix4x4> bindWorld = new Dictionary<Transform, Matrix4x4>();
+            for (int b = 0; b < bones.Length; b++)
+            {
+                if (bones[b] != null && !bindWorld.ContainsKey(bones[b])) bindWorld[bones[b]] = bindposes[b].inverse;
+            }
+            Vector3 P(Transform t) => bindWorld[t].MultiplyPoint3x4(Vector3.zero);
+            if (!bindWorld.ContainsKey(hips) || head == null || !bindWorld.ContainsKey(head))
+            {
+                continue;
+            }
+            Vector3 up = (P(head) - P(hips)).normalized;
+            Vector3 forward = Vector3.zero;
+            for (int i = 0; i < 2; i++)
+            {
+                Transform toe = toes[i];
+                if (toe == null)
+                {
+                    foreach (Transform c in foot[i].GetComponentsInChildren<Transform>(true))
+                    {
+                        if (c != foot[i] && bindWorld.ContainsKey(c)) { toe = c; break; }
+                    }
+                }
+                if (toe != null && bindWorld.ContainsKey(toe) && bindWorld.ContainsKey(foot[i]))
+                {
+                    forward += P(toe) - P(foot[i]);
+                }
+            }
+            forward = Vector3.ProjectOnPlane(forward, up);
+            if (forward.sqrMagnitude < 1e-10f)
+            {
+                continue;
+            }
+            forward.Normalize();
+            foreach (KeyValuePair<Transform, Matrix4x4> pair in bindWorld)
+            {
+                Matrix4x4 m = pair.Value;
+                Quaternion rotation = Quaternion.LookRotation(m.GetColumn(2), m.GetColumn(1));
+                bindForwardLocal[pair.Key] = (Quaternion.Inverse(rotation) * forward).normalized;
+            }
+            return;
+        }
+    }
+
+    /// <summary>
+    /// Rolls arm i's upper arm about its length so the elbow bends the way an elbow does (the forearm folding
+    /// toward the front of the arm, as in the bind pose), then re-aims the forearm so the wrist stays put. Call
+    /// after ReachArm: the solver places the elbow but keeps whatever twist the arm already had, so with the
+    /// wrong twist the elbow looked bent backwards or sideways.
+    /// </summary>
+    public void KeepElbowHinge(int i, float weight)
+    {
+        if (!Ready || weight < 0.001f)
+        {
+            return;
+        }
+        Transform upper = upperArm[i], lower = foreArm[i], wristBone = hand[i];
+        Vector3 hingeLocal = BindForwardLocal(upper);
+        if (hingeLocal == Vector3.zero)
+        {
+            return;
+        }
+        Vector3 wrist = wristBone.position;
+        Vector3 axis = (lower.position - upper.position).normalized;
+        Vector3 wantBend = Vector3.ProjectOnPlane(wrist - lower.position, axis);
+        if (wantBend.magnitude < 0.12f * Vector3.Distance(lower.position, wrist))
+        {
+            return; // (nearly straight: any twist will do)
+        }
+        Vector3 hasBend = Vector3.ProjectOnPlane(upper.rotation * hingeLocal, axis);
+        if (hasBend.sqrMagnitude < 1e-8f)
+        {
+            return;
+        }
+        Quaternion handRotation = wristBone.rotation;
+        upper.rotation = Quaternion.AngleAxis(Vector3.SignedAngle(hasBend, wantBend, axis) * weight, axis) * upper.rotation;
+        lower.rotation = Quaternion.FromToRotation(wristBone.position - lower.position, wrist - lower.position) * lower.rotation;
+        // The forearm takes the same roll as the upper arm (an elbow doesn't twist), the hand keeps its facing.
+        // (Matched by the elbow's hinge axis - across the arm, the same for both bones in a pure bend, at any
+        // bend angle.)
+        Vector3 foreAxis = (wristBone.position - lower.position).normalized;
+        Vector3 upperAxis = (lower.position - upper.position).normalized;
+        Vector3 lowerHingeLocal = BindForwardLocal(lower);
+        if (lowerHingeLocal != Vector3.zero)
+        {
+            Vector3 upperHinge = Vector3.Cross(upperAxis, upper.rotation * hingeLocal);
+            Vector3 lowerHinge = Vector3.Cross(foreAxis, lower.rotation * lowerHingeLocal);
+            upperHinge = Vector3.ProjectOnPlane(upperHinge, foreAxis);
+            lowerHinge = Vector3.ProjectOnPlane(lowerHinge, foreAxis);
+            if (upperHinge.sqrMagnitude > 1e-8f && lowerHinge.sqrMagnitude > 1e-8f)
+            {
+                lower.rotation = Quaternion.AngleAxis(Vector3.SignedAngle(lowerHinge, upperHinge, foreAxis) * weight, foreAxis) * lower.rotation;
+            }
+        }
+        wristBone.rotation = handRotation;
+    }
+
+    /// <summary>The way his face points now (from the bind pose's body-forward in the head's frame), or zero.</summary>
+    public Vector3 FaceForward()
+    {
+        Vector3 local = BindForwardLocal(head);
+        return local == Vector3.zero || head == null ? Vector3.zero : (head.rotation * local).normalized;
+    }
+
     /// <summary>A saved pose: every bone under the hips (and the hips' height), plus the undo bookkeeping.</summary>
     public class SavedPose
     {
