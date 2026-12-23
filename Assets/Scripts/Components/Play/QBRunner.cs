@@ -197,13 +197,46 @@ public class QBRunner : MonoBehaviour
         foreach (Rigidbody r in copy.GetComponentsInChildren<Rigidbody>(true)) DestroyImmediate(r);
         foreach (Collider c in copy.GetComponentsInChildren<Collider>(true)) DestroyImmediate(c);
         copy.SetActive(true);
-        copy.transform.SetParent(holdParent, false);
+        // He throws right-handed: the stand-in goes in his RIGHT hand. The snap's hold spot can be on his left
+        // hand (then the whole test throw came out mirrored - body turned the wrong way, glove side away from the
+        // target, his hand on the wrong side of the ball): use the matching bone on the right side instead, with
+        // the same local grip (left and right bones are mirror images, so the grip mirrors with it).
+        Transform grip = holdParent;
+        int holdArm = body.ArmOf(holdParent);
+        if (holdArm == 0)
+        {
+            string mirrored = holdParent.name.Contains("Left") ? holdParent.name.Replace("Left", "Right")
+                            : holdParent.name.Contains("left") ? holdParent.name.Replace("left", "right") : null;
+            Transform match = null;
+            if (mirrored != null)
+            {
+                foreach (Transform t in body.hand[1].GetComponentsInChildren<Transform>(true))
+                {
+                    if (t.name == mirrored) { match = t; break; }
+                }
+                if (match == null && body.hand[1].parent != null)
+                {
+                    foreach (Transform t in body.upperArm[1].GetComponentsInChildren<Transform>(true))
+                    {
+                        if (t.name == mirrored) { match = t; break; }
+                    }
+                }
+            }
+            grip = match != null ? match : body.hand[1];
+        }
+        else if (holdArm < 0)
+        {
+            grip = body.hand[1];
+        }
+        Debug.Log($"Test throw: snap hold spot '{holdParent.name}' is on his {(holdArm == 1 ? "right" : holdArm == 0 ? "left" : "body (no arm)")}; stand-in ball in '{grip.name}' (right arm).");
+        copy.transform.SetParent(grip, false);
         Destroy(holder);
         copy.transform.localPosition = holdLocalPosition;
         copy.transform.localRotation = holdLocalRotation;
         copy.transform.localScale = holdLocalScale;
         testBall = copy.transform;
-        ballArm = body.ArmOf(holdParent);
+        ballArm = 1; // (his right arm throws)
+        runThrowArm = 1;
         // Test target: straight downfield at the goal posts, at his head height.
         testTarget = transform.position + (PlayController.Instance != null ? PlayController.Instance.Downfield : Vector3.forward) * (60f * 0.9144f * UnitsPerMeter)
                      + Vector3.up * (0.9f * body.height);
@@ -221,6 +254,7 @@ public class QBRunner : MonoBehaviour
             Destroy(copy);
             testBall = null;
             ballArm = -2;
+            runThrowArm = -1;
             UseRunController(false);
             return false;
         }
